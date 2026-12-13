@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tm2: things that matter to me</title>
+<meta name="description" content="A native desktop app for pull request reviews, coding agents and the work that needs your attention.">
+<style>
+  :root { --ink: #1f2227; --muted: #515862; --line: #d5d9de; --paper: #fff; --side: #f1f5fa; --blue: #336cb5; }
+  @media (prefers-color-scheme: dark) {
+    :root { --ink: #e8eaed; --muted: #a3abb5; --line: #353a41; --paper: #17191c; --side: #1f2227; --blue: #7fb0ee; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.55 -apple-system, "Segoe UI", system-ui, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 56px 24px 72px; }
+  h1 { font-size: 34px; line-height: 1.2; margin: 0 0 8px; }
+  h2 { font-size: 19px; margin: 44px 0 12px; }
+  p { margin: 0 0 14px; }
+  .lead { font-size: 19px; color: var(--muted); margin-bottom: 24px; }
+  a { color: var(--blue); }
+  a.button { display: inline-block; padding: 9px 16px; border: 1px solid var(--blue); border-radius: 6px; text-decoration: none; font-weight: 600; }
+  a.button:hover, a.button:focus-visible { background: var(--blue); color: var(--paper); }
+  dl { margin: 0; border-top: 1px solid var(--line); }
+  dl div { display: grid; grid-template-columns: 150px 1fr; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+  dt { font-weight: 600; }
+  dd { margin: 0; color: var(--muted); }
+  ul { padding-left: 20px; margin: 0; }
+  li { margin-bottom: 6px; }
+  pre { background: var(--side); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; overflow-x: auto; font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+  code { font: 14px ui-monospace, Menlo, Consolas, monospace; }
+  footer { margin-top: 48px; color: var(--muted); font-size: 14px; }
+  @media (max-width: 560px) { dl div { grid-template-columns: 1fr; gap: 2px; } h1 { font-size: 28px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>tm2</h1>
+  <p class="lead">Things that matter to me. One native desktop app for pull request reviews, coding agents and everything else waiting on you.</p>
+  <p><a class="button" href="https://github.com/fercgomes/tm2">View the source on GitHub</a></p>
+
+  <h2>What is in it</h2>
+  <dl>
+    <div><dt>Reviews</dt><dd>Your review queue, grouped by your team and everyone else. Agents triage and brief each pull request; you dismiss, review or stamp from the list.</dd></div>
+    <div><dt>Agents</dt><dd>Conversations with Claude, Codex and other coding agents in any folder, with a terminal beside them.</dd></div>
+    <div><dt>Jobs</dt><dd>Work agents carry out on their own in a git worktree, stage by stage, pausing for you where you choose.</dd></div>
+    <div><dt>Inbox</dt><dd>Your own pull requests and what each one is waiting on: CI, requested changes, open threads, the merge queue.</dd></div>
+    <div><dt>Feeds</dt><dd>Scheduled agents that report signals, ideas, security findings and support issues worth your time.</dd></div>
+    <div><dt>Usage and Log</dt><dd>Tokens and cost for every agent run, and a record of every decision an agent or the app made.</dd></div>
+  </dl>
+
+  <h2>How it is built</h2>
+  <ul>
+    <li>Rust and egui, for macOS and Linux. One binary is both the window and its background service.</li>
+    <li>A first frame in about 130 ms, no CPU use when idle, about 50 MB of memory for the window.</li>
+    <li>Work is assigned to profiles, so any agent can do any job.</li>
+    <li>Budgets stop spending; automatic approvals are logged and announced.</li>
+    <li>It reuses the sign-ins you already have (<code>gh</code>, each agent's own). Other keys stay in the system secret store.</li>
+  </ul>
+
+  <h2>Build and run</h2>
+  <pre>git clone https://github.com/fercgomes/tm2
+cd tm2
+cargo build --release
+./target/release/tm2</pre>
+  <p>It needs the GitHub CLI signed in, and the agents you want to use installed and signed in.</p>
+
+  <footer>The full design and the state of each part are in <a href="https://github.com/fercgomes/tm2/blob/main/docs/design.md">docs/design.md</a>.</footer>
+</main>
+</body>
+</html>

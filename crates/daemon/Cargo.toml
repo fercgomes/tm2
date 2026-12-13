@@ -1,0 +1,11 @@
+[package]
+name = "tm2-daemon"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+serde_json = "1.0.157"
+tm2-connectors = { version = "0.1.0", path = "../connectors" }
+tm2-core = { version = "0.1.0", path = "../core" }
+tm2-runners = { version = "0.1.0", path = "../runners" }
