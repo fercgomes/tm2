@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>tm2: things that matter to me</title>
-<meta name="description" content="A small native desktop app for pull request reviews and coding agents in terminals.">
+<meta name="description" content="A desktop app for macOS and Linux. It shows the pull requests that wait for your review and runs coding agents in terminals.">
 <style>
   body {
     margin: 0; padding: 16px 8px; color: #000;
@@ -61,25 +61,24 @@
       <b>Links</b>
       <ul>
         <li><a href="https://github.com/fercgomes/tm2">Source code</a></li>
-        <li><a href="https://github.com/fercgomes/tm2/blob/main/docs/design.md">How it is built</a></li>
       </ul>
     </div>
     <div id="content">
       <h2 id="about">Welcome!</h2>
-      <p>tm2 is a small native app for your pull request reviews and your coding agents.</p>
+      <p>tm2 is a desktop app for macOS and Linux. It shows the pull requests that wait for your review. It also runs coding agents in terminals.</p>
       <p><a class="btn" href="https://github.com/fercgomes/tm2">Get it on GitHub &raquo;</a></p>
 
       <h2 id="features">What is in it</h2>
       <ul>
-        <li><b>Reviews.</b> Your review queue, your team first. Agents brief each pull request; you dismiss, review or stamp.</li>
-        <li><b>Agents.</b> Claude, Codex or a shell in any folder, each in its own terminal that keeps running after you quit.</li>
-        <li><b>Usage and Log.</b> What every agent run cost, and everything an agent or the app decided.</li>
+        <li><b>Reviews.</b> tm2 lists the pull requests that ask for your review. An agent writes a short summary of each one. You dismiss, review or approve it.</li>
+        <li><b>Agents.</b> Start Claude, Codex or a shell in a folder. Each one runs in its own terminal. It continues to run after you close tm2.</li>
+        <li><b>Usage and Log.</b> See the cost of each agent run. See a record of each action that tm2 or an agent takes.</li>
       </ul>
 
       <h2 id="build">Build it</h2>
       <pre>cargo build --release
 ./target/release/tm2</pre>
-      <p>Needs the GitHub CLI signed in, tmux, and the agents you use.</p>
+      <p>You need tmux, the GitHub CLI (signed in), and the agents that you use.</p>
     </div>
   </div>
   <div id="foot">
