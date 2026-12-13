@@ -6,82 +6,88 @@
 <title>tm2: things that matter to me</title>
 <meta name="description" content="A small native desktop app for pull request reviews and coding agents in terminals.">
 <style>
-  * { box-sizing: border-box; }
-  html { min-height: 100%; }
   body {
-    margin: 0; min-height: 100vh; color: #12324a;
-    font: 15px/1.55 "Segoe UI", "Lucida Grande", Tahoma, Verdana, sans-serif;
-    /* Sky over a green hill. */
-    background:
-      radial-gradient(ellipse 120% 60% at 50% 115%, #7cc84a 0 38%, #4ea12f 39%, transparent 40%),
-      radial-gradient(circle at 18% 22%, rgba(255,255,255,.7) 0 6%, transparent 7%),
-      radial-gradient(circle at 82% 14%, rgba(255,255,255,.55) 0 4%, transparent 5%),
-      linear-gradient(#2f8fd8 0%, #7cc4f2 45%, #d9f1ff 75%) fixed;
+    margin: 0; padding: 16px 8px; color: #000;
+    font: 12px/1.5 Verdana, Tahoma, Arial, sans-serif;
+    background: #6b7b8c url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Crect width='2' height='2' fill='%23778899'/%3E%3Crect x='2' y='2' width='2' height='2' fill='%23778899'/%3E%3C/svg%3E");
   }
-  main { max-width: 620px; margin: 0 auto; padding: 56px 20px 120px; }
-  .glass {
-    position: relative; overflow: hidden; padding: 28px 30px;
-    border: 1px solid rgba(255,255,255,.85); border-radius: 18px;
-    background: linear-gradient(rgba(255,255,255,.88), rgba(236,248,255,.74));
-    box-shadow: 0 10px 30px rgba(10,60,110,.25), inset 0 1px 0 #fff;
+  #page { max-width: 760px; margin: 0 auto; border: 2px outset #c0c0c0; background: #fff; }
+  #banner {
+    padding: 14px 16px; color: #fff; border-bottom: 3px double #000;
+    background: linear-gradient(to right, #000066, #3366cc);
   }
-  /* The glossy shine across the top half. */
-  .glass::before {
-    content: ""; position: absolute; inset: 0 0 55% 0; pointer-events: none;
-    background: linear-gradient(rgba(255,255,255,.75), rgba(255,255,255,0));
+  #banner h1 { margin: 0; font: bold 32px/1 Georgia, "Times New Roman", serif; letter-spacing: 2px; text-shadow: 2px 2px 0 #000; }
+  #banner p { margin: 4px 0 0; font-style: italic; color: #ccddff; }
+  #wrap { display: flex; }
+  #nav { width: 150px; flex: none; padding: 10px; background: #e0e0e0; border-right: 1px solid #999; }
+  #nav b { display: block; padding: 2px 4px; color: #fff; background: #000066; font-size: 11px; }
+  #nav ul { margin: 4px 0 12px; padding: 0; list-style: none; }
+  #nav li { padding: 2px 0 2px 12px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6'%3E%3Cpath d='M0 0L6 3L0 6z' fill='%23000066'/%3E%3C/svg%3E") no-repeat 2px 7px; }
+  #content { flex: 1; min-width: 0; padding: 12px 16px; }
+  h2 { margin: 18px 0 6px; padding: 2px 6px; font-size: 13px; color: #000066; background: #ccddff; border-left: 4px solid #000066; }
+  h2:first-child { margin-top: 0; }
+  p { margin: 0 0 8px; }
+  ul { margin: 0 0 8px; padding-left: 20px; }
+  a { color: #0000cc; }
+  a:visited { color: #551a8b; }
+  a:hover { color: #cc0000; }
+  a:focus-visible { outline: 2px dotted #000; }
+  .btn {
+    display: inline-block; padding: 3px 12px; color: #000; text-decoration: none;
+    background: #d4d0c8; border: 2px outset #fff; font-weight: bold;
   }
-  .glass > * { position: relative; }
-  h1 {
-    margin: 0; font: 600 44px/1 "Segoe UI", "Lucida Grande", sans-serif; letter-spacing: -1px;
-    color: #0b5a9c; text-shadow: 0 1px 0 #fff, 0 2px 8px rgba(30,140,230,.35);
-  }
-  .lead { margin: 10px 0 22px; font-size: 17px; color: #2d5470; }
-  h2 { margin: 26px 0 8px; font-size: 15px; color: #0b5a9c; }
-  p { margin: 0 0 10px; }
-  ul { margin: 0; padding-left: 20px; }
-  li { margin-bottom: 6px; }
-  b { color: #0b4f86; }
-  .aqua {
-    display: inline-block; padding: 8px 22px; border-radius: 999px; text-decoration: none;
-    color: #fff; font-weight: 600; text-shadow: 0 -1px 0 rgba(0,40,90,.45);
-    border: 1px solid #1d6fb8;
-    background: linear-gradient(#8fd3ff 0%, #3aa0ec 49%, #1e82d6 50%, #47b2f5 100%);
-    box-shadow: 0 2px 6px rgba(0,60,120,.35), inset 0 1px 0 rgba(255,255,255,.7);
-  }
-  .aqua:hover { filter: brightness(1.08); }
-  .aqua:focus-visible { outline: 3px solid #ffd54a; outline-offset: 2px; }
-  pre {
-    margin: 0; padding: 12px 14px; overflow-x: auto; border-radius: 10px;
-    border: 1px solid #b8dcf3; background: rgba(255,255,255,.8);
-    font: 13px/1.5 Consolas, Menlo, monospace;
-  }
-  footer { margin-top: 18px; text-align: center; font-size: 12px; color: #2d5470; }
-  footer a { color: #0b5a9c; }
-  @media (prefers-reduced-motion: no-preference) {
-    .aqua { transition: filter .15s; }
-  }
+  .btn:active { border-style: inset; }
+  pre { margin: 0 0 8px; padding: 8px; background: #000; color: #00ff00; border: 2px inset #c0c0c0; font: 12px/1.4 "Courier New", monospace; overflow-x: auto; }
+  hr { border: 0; border-top: 1px solid #999; margin: 16px 0 8px; }
+  #foot { padding: 6px 16px 10px; text-align: center; font-size: 10px; color: #555; background: #f0f0f0; border-top: 1px solid #999; }
+  .badge { display: inline-block; width: 88px; height: 31px; margin: 4px 2px; box-sizing: border-box; border: 1px solid #000; font: bold 9px/29px Verdana, sans-serif; color: #fff; text-align: center; vertical-align: middle; }
+  @media (max-width: 560px) { #wrap { display: block; } #nav { width: auto; border-right: 0; border-bottom: 1px solid #999; } }
 </style>
 </head>
 <body>
-<main>
-  <div class="glass">
+<div id="page">
+  <div id="banner">
     <h1>tm2</h1>
-    <p class="lead">Things that matter to me. A small native app for your pull request reviews and your coding agents.</p>
-    <p><a class="aqua" href="https://github.com/fercgomes/tm2">Get it on GitHub</a></p>
-
-    <h2>What is in it</h2>
-    <ul>
-      <li><b>Reviews.</b> Your review queue, your team first. Agents brief each pull request; you dismiss, review or stamp.</li>
-      <li><b>Agents.</b> Claude, Codex or a shell in any folder, each in its own terminal that keeps running after you quit.</li>
-      <li><b>Usage and Log.</b> What every agent run cost, and everything an agent or the app decided.</li>
-    </ul>
-
-    <h2>Build it</h2>
-    <pre>cargo build --release
-./target/release/tm2</pre>
-    <p style="margin-top:10px">Needs the GitHub CLI signed in, tmux, and the agents you use.</p>
+    <p>Things that matter to me.</p>
   </div>
-  <footer>Rust and egui, for macOS and Linux. <a href="https://github.com/fercgomes/tm2/blob/main/docs/design.md">How it is built</a></footer>
-</main>
+  <div id="wrap">
+    <div id="nav">
+      <b>Navigation</b>
+      <ul>
+        <li><a href="#about">About</a></li>
+        <li><a href="#features">Features</a></li>
+        <li><a href="#build">Build it</a></li>
+      </ul>
+      <b>Links</b>
+      <ul>
+        <li><a href="https://github.com/fercgomes/tm2">Source code</a></li>
+        <li><a href="https://github.com/fercgomes/tm2/blob/main/docs/design.md">How it is built</a></li>
+      </ul>
+    </div>
+    <div id="content">
+      <h2 id="about">Welcome!</h2>
+      <p>tm2 is a small native app for your pull request reviews and your coding agents.</p>
+      <p><a class="btn" href="https://github.com/fercgomes/tm2">Get it on GitHub &raquo;</a></p>
+
+      <h2 id="features">What is in it</h2>
+      <ul>
+        <li><b>Reviews.</b> Your review queue, your team first. Agents brief each pull request; you dismiss, review or stamp.</li>
+        <li><b>Agents.</b> Claude, Codex or a shell in any folder, each in its own terminal that keeps running after you quit.</li>
+        <li><b>Usage and Log.</b> What every agent run cost, and everything an agent or the app decided.</li>
+      </ul>
+
+      <h2 id="build">Build it</h2>
+      <pre>cargo build --release
+./target/release/tm2</pre>
+      <p>Needs the GitHub CLI signed in, tmux, and the agents you use.</p>
+    </div>
+  </div>
+  <div id="foot">
+    <span class="badge" style="background:#b7410e">MADE WITH RUST</span>
+    <span class="badge" style="background:#333">macOS + Linux</span>
+    <span class="badge" style="background:#000066">egui POWERED</span>
+    <br>Best viewed in any browser at 800x600 or higher.
+  </div>
+</div>
 </body>
 </html>
