@@ -192,55 +192,206 @@ pub fn ago(at: u64) -> String {
     }
 }
 
-/// Shows agent-written markdown: headings, bullets, **bold** and `code`. Anything else is plain text.
-// shortcut: lays the text out again each frame and knows no tables, links or code blocks; cache the layout or take a markdown crate if long documents get slow.
+/// Shows agent-written markdown: headings, lists, quotes, rules, tables, code blocks, and inline
+/// **bold**, `code` and [links](url). Anything else is plain text.
+// shortcut: parses and lays the text out again each frame; cache the layout if long documents get slow.
 pub fn markdown(ui: &mut Ui, text: &str) {
-    let plain = TextFormat {
-        font_id: FontId::proportional(13.),
-        color: INK,
-        ..Default::default()
-    };
-    for line in text.lines() {
-        let (line, size, lead) = match line.trim_start() {
-            l if l.starts_with("### ") => (&l[4..], 13., false),
-            l if l.starts_with("## ") => (&l[3..], 14., false),
-            l if l.starts_with("# ") => (&l[2..], 16., false),
-            l if l.starts_with("- ") || l.starts_with("* ") => (&l[2..], 0., true),
-            _ => (line, 0., false),
-        };
-        if size > 0. {
-            ui.add_space(4.);
-            ui.label(bold(line.replace("**", ""), size));
+    ui.spacing_mut().item_spacing.y = 4.;
+    let lines: Vec<&str> = text.lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        let trimmed = line.trim_start();
+        // A fenced code block runs to its closing fence; its language tag is dropped.
+        if trimmed.starts_with("```") {
+            let start = i + 1;
+            i = start;
+            while i < lines.len() && !lines[i].trim_start().starts_with("```") {
+                i += 1;
+            }
+            code_block(ui, &lines[start..i.min(lines.len())]);
+            i += 1;
             continue;
         }
-        let mut job = text::LayoutJob::default();
-        if lead {
-            job.append("•  ", 6., plain.clone());
-        }
-        // Text between ** pairs is bold and between backticks is code; the marks themselves are dropped.
-        let (mut strong, mut code) = (false, false);
-        for (i, part) in line.split('`').enumerate() {
-            code = i % 2 == 1;
-            for (j, piece) in part.split("**").enumerate() {
-                if !code && j > 0 {
-                    strong = !strong;
-                }
-                let format = match (code, strong) {
-                    (true, _) => TextFormat {
-                        font_id: FontId::monospace(12.),
-                        background: STRIPE,
-                        ..plain.clone()
-                    },
-                    (false, true) => TextFormat {
-                        font_id: bold_font(13.),
-                        ..plain.clone()
-                    },
-                    _ => plain.clone(),
-                };
-                job.append(piece, 0., format);
+        // A table is a run of lines that start with a pipe.
+        if trimmed.starts_with('|') {
+            let start = i;
+            while i < lines.len() && lines[i].trim_start().starts_with('|') {
+                i += 1;
             }
+            table(ui, &lines[start..i]);
+            continue;
         }
-        let _ = code;
-        ui.label(job);
+        i += 1;
+        if trimmed.is_empty() {
+            ui.add_space(4.);
+            continue;
+        }
+        if ["---", "***", "___"].contains(&trimmed.trim_end()) {
+            ui.separator();
+            continue;
+        }
+        let heading = trimmed.chars().take_while(|c| *c == '#').count();
+        if (1..=6).contains(&heading) && trimmed[heading..].starts_with(' ') {
+            let size = [17., 15., 14., 13., 13., 13.][heading - 1];
+            ui.add_space(6.);
+            ui.label(inline(trimmed[heading..].trim(), bold_font(size), INK));
+            continue;
+        }
+        if let Some(quote) = trimmed.strip_prefix('>') {
+            Frame::NONE
+                .inner_margin(Margin {
+                    left: 10,
+                    ..Margin::ZERO
+                })
+                .show(ui, |ui| {
+                    let r = ui.max_rect();
+                    ui.label(inline(quote.trim(), FontId::proportional(13.), MUTED));
+                    let bar = Rect::from_min_max(
+                        r.left_top(),
+                        pos2(r.left() + 3., ui.min_rect().bottom()),
+                    );
+                    ui.painter().rect_filled(bar, 1, LINE);
+                });
+            continue;
+        }
+        // List items keep their nesting from the indent; numbered items keep their number.
+        let indent = (line.len() - trimmed.len()) as f32 / 2. * 14.;
+        let digits = trimmed.chars().take_while(char::is_ascii_digit).count();
+        let (marker, body) = if let Some(rest) = ["- ", "* ", "+ "]
+            .iter()
+            .find_map(|m| trimmed.strip_prefix(m))
+        {
+            ("•".to_owned(), rest)
+        } else if digits > 0 && trimmed[digits..].starts_with(". ") {
+            (trimmed[..digits + 1].to_owned(), &trimmed[digits + 2..])
+        } else {
+            ui.label(inline(trimmed, FontId::proportional(13.), INK));
+            continue;
+        };
+        ui.horizontal_top(|ui| {
+            ui.add_space(indent);
+            let (lead, _) = ui.allocate_exact_size(vec2(18., 16.), Sense::hover());
+            ui.painter().text(
+                lead.right_top() + vec2(-4., 1.),
+                Align2::RIGHT_TOP,
+                marker,
+                FontId::proportional(13.),
+                MUTED,
+            );
+            // Labels in a row do not wrap unless told to; the item takes what is left of the width.
+            ui.add(Label::new(inline(body, FontId::proportional(13.), INK)).wrap());
+        });
     }
+}
+
+/// One line of markdown with its **bold**, `code` and [link](url) spans; a link shows its text only.
+fn inline(line: &str, font: FontId, color: Color32) -> text::LayoutJob {
+    let plain = TextFormat {
+        font_id: font.clone(),
+        color,
+        ..Default::default()
+    };
+    let mut job = text::LayoutJob::default();
+    let (mut strong, mut rest) = (false, line);
+    while !rest.is_empty() {
+        let next = rest.find(['`', '*', '[']).unwrap_or(rest.len());
+        let format = if strong {
+            TextFormat {
+                font_id: bold_font(font.size),
+                ..plain.clone()
+            }
+        } else {
+            plain.clone()
+        };
+        job.append(&rest[..next], 0., format.clone());
+        rest = &rest[next..];
+        if let Some(after) = rest.strip_prefix("**") {
+            strong = !strong;
+            rest = after;
+        } else if let Some(after) = rest.strip_prefix('`')
+            && let Some(end) = after.find('`')
+        {
+            let code = TextFormat {
+                font_id: FontId::monospace(font.size - 1.),
+                background: STRIPE,
+                ..plain.clone()
+            };
+            job.append(&after[..end], 0., code);
+            rest = &after[end + 1..];
+        } else if let Some(after) = rest.strip_prefix('[')
+            && let Some(close) = after.find("](")
+            && let Some(end) = after[close..].find(')')
+        {
+            let link = TextFormat {
+                color: BLUE,
+                ..format
+            };
+            job.append(&after[..close], 0., link);
+            rest = &after[close + end + 1..];
+        } else if let Some(c) = rest.chars().next() {
+            job.append(&rest[..c.len_utf8()], 0., format);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    job
+}
+
+fn code_block(ui: &mut Ui, lines: &[&str]) {
+    Frame::NONE
+        .fill(STRIPE)
+        .stroke(Stroke::new(1_f32, Color32::from_rgb(222, 228, 236)))
+        .corner_radius(4)
+        .inner_margin(Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ScrollArea::horizontal()
+                .id_salt(ui.next_auto_id())
+                .show(ui, |ui| {
+                    let code = RichText::new(lines.join("\n")).font(FontId::monospace(12.));
+                    ui.add(Label::new(code).extend());
+                });
+        });
+}
+
+/// A markdown table: the first row is the header and the dashes row under it is dropped.
+fn table(ui: &mut Ui, lines: &[&str]) {
+    let rows: Vec<Vec<&str>> = lines
+        .iter()
+        .map(|l| {
+            let l = l.trim().trim_start_matches('|').trim_end_matches('|');
+            l.split('|').map(str::trim).collect()
+        })
+        .filter(|cells: &Vec<&str>| {
+            !cells
+                .iter()
+                .all(|c| !c.is_empty() && c.chars().all(|ch| matches!(ch, '-' | ':' | ' ')))
+        })
+        .collect();
+    let columns = rows.iter().map(Vec::len).max().unwrap_or(1).max(1);
+    ui.add_space(2.);
+    Frame::NONE
+        .stroke(Stroke::new(1_f32, Color32::from_rgb(222, 228, 236)))
+        .corner_radius(4)
+        .inner_margin(Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+            Grid::new(ui.next_auto_id())
+                .striped(true)
+                .spacing([16., 6.])
+                .max_col_width((ui.available_width() / columns as f32).max(80.))
+                .show(ui, |ui| {
+                    for (r, row) in rows.iter().enumerate() {
+                        for cell in row {
+                            let font = if r == 0 {
+                                bold_font(12.)
+                            } else {
+                                FontId::proportional(12.)
+                            };
+                            ui.add(Label::new(inline(cell, font, INK)).wrap());
+                        }
+                        ui.end_row();
+                    }
+                });
+        });
+    ui.add_space(2.);
 }

@@ -25,8 +25,6 @@ pub struct Config {
     #[serde(default)]
     pub notifications: Notifications,
     #[serde(default)]
-    pub trunk: Trunk,
-    #[serde(default)]
     pub sync: Sync,
 }
 
@@ -48,12 +46,6 @@ pub struct ReviewRules {
 }
 
 #[derive(Deserialize, Default)]
-pub struct Trunk {
-    /// A local checkout of the repository whose Trunk merge queue the Inbox shows.
-    pub checkout: Option<String>,
-}
-
-#[derive(Deserialize, Default)]
 pub struct Sync {
     /// Seconds between syncs with GitHub. 60 unless set.
     pub every_seconds: Option<u64>,
@@ -72,7 +64,7 @@ pub struct Notifications {
 struct Budget {
     /// US dollars per day across all runs. Runs are refused once it is reached.
     daily: Option<f64>,
-    /// US dollars per day for one feature (the `feature` tag: reviews, agents, jobs, feeds, cli).
+    /// US dollars per day for one feature (the `feature` tag: reviews, agents, cli).
     #[serde(default)]
     features: HashMap<String, f64>,
 }
@@ -119,6 +111,7 @@ impl Config {
     }
 }
 
+#[derive(Default)]
 pub struct Request<'a> {
     pub profile: &'a str,
     pub prompt: &'a str,
@@ -138,65 +131,9 @@ pub struct Request<'a> {
     pub resume: Option<&'a str>,
 }
 
-/// The stages of a workflow, read from `~/.config/tm2/workflows/<name>.toml`.
-#[derive(Deserialize)]
-pub struct Workflow {
-    pub stage: Vec<Stage>,
-}
-
-#[derive(Deserialize)]
-pub struct Stage {
-    pub name: String,
-    pub profile: String,
-    pub prompt: String,
-    /// Pause for the user after this stage.
-    #[serde(default)]
-    pub gate: bool,
-}
-
-impl Workflow {
-    pub fn load(name: &str) -> Res<Self> {
-        let file = tm2_core::config_dir()
-            .join("workflows")
-            .join(format!("{name}.toml"));
-        let text =
-            std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        Ok(toml::from_str(&text)?)
-    }
-}
-
-/// A scheduled agent that reports items into a section, read from `~/.config/tm2/feeds/<name>.toml`.
-#[derive(Deserialize)]
-pub struct Feed {
-    pub section: String,
-    pub name: String,
-    #[serde(default)]
-    pub enabled: bool,
-    pub every_hours: u64,
-    pub profile: String,
-    #[serde(default)]
-    pub tools: Vec<String>,
-    pub prompt: String,
-}
-
-impl Feed {
-    /// Every feed file that parses, with its file name without the extension.
-    pub fn all() -> Vec<(String, Feed)> {
-        let Ok(files) = std::fs::read_dir(tm2_core::config_dir().join("feeds")) else {
-            return Vec::new();
-        };
-        let parse = |file: std::fs::DirEntry| {
-            let path = file.path();
-            let feed = toml::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
-            Some((path.file_stem()?.to_str()?.to_owned(), feed))
-        };
-        files.flatten().filter_map(parse).collect()
-    }
-}
-
 pub use api::secret;
 
-/// Whether a settings text reads as a `Config`, `Feed` or `Workflow`, so nothing the daemon cannot read is ever saved.
+/// Whether a settings text reads as a `Config`, so nothing the daemon cannot read is ever saved.
 pub fn check<T: serde::de::DeserializeOwned>(text: &str) -> Result<(), String> {
     toml::from_str::<T>(text)
         .map(drop)

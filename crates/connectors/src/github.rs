@@ -76,14 +76,6 @@ impl GitHub {
         self.search(REVIEW_REQUESTS, team)
     }
 
-    /// The signed-in user's own open pull requests.
-    pub fn mine(&self) -> Res<Vec<Pr>> {
-        self.search(
-            &REVIEW_REQUESTS.replace("review-requested:@me", "author:@me"),
-            &[],
-        )
-    }
-
     fn search(&self, query: &str, team: &[String]) -> Res<Vec<Pr>> {
         let mut response = self
             .agent

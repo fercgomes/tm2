@@ -1,8 +1,5 @@
 mod agents;
 mod data;
-mod feed;
-mod inbox;
-mod jobs;
 mod log;
 #[cfg(target_os = "macos")]
 mod menu;
@@ -10,6 +7,7 @@ mod reviews;
 mod settings;
 mod style;
 mod term;
+mod tmux;
 mod usage;
 
 use eframe::egui::*;
@@ -40,29 +38,19 @@ const fn section(
     }
 }
 
-pub const SECTIONS: [Section; 10] = [
+pub const SECTIONS: [Section; 4] = [
     section("Reviews", "👓", "pull requests", "waiting for your review"),
     section("Agents", "💻", "sessions", "waiting for you"),
-    section("Jobs", "🔨", "jobs", "need you"),
-    section("Inbox", "📥", "pull requests", "need you"),
-    section("Signals", "📡", "signals", "new"),
-    section("Ideas", "💡", "ideas", "new"),
-    section("Security", "🔒", "findings", "open"),
-    section("Support", "💬", "tickets", "waiting"),
     section("Usage", "📊", "runs", "budgets paused"),
     section("Log", "📜", "entries", "new"),
 ];
 
-/// Position of the Usage section in `SECTIONS`.
-const USAGE: usize = 8;
-/// Position of the Log section in `SECTIONS`.
-const LOG: usize = 9;
-/// Position of the Inbox section in `SECTIONS`.
-const INBOX: usize = 3;
-/// Position of the Jobs section in `SECTIONS`.
-const JOBS: usize = 2;
 /// Position of the Agents section in `SECTIONS`.
 const AGENTS: usize = 1;
+/// Position of the Usage section in `SECTIONS`.
+const USAGE: usize = 2;
+/// Position of the Log section in `SECTIONS`.
+const LOG: usize = 3;
 
 const DIGITS: [Key; 10] = [
     Key::Num1,
@@ -112,18 +100,11 @@ pub fn run(started: Instant) -> eframe::Result {
                     .filter(|&i| i < SECTIONS.len() && !bench)
                     .unwrap_or(0),
                 reviews,
-                feeds: feed::Feeds::default(),
                 settings: settings::Settings::default(),
-                picked: None,
                 form: std::env::var_os("TM2_FORM").is_some(),
                 titled: None,
                 by_feature: false,
-                jobs: jobs::Jobs::open(std::env::var("TM2_JOB").ok()),
-                agents: {
-                    let mut agents = agents::Agents::open(std::env::var("TM2_SESSION").ok());
-                    agents.terminals.shown = std::env::var("TM2_TERMINAL").is_ok();
-                    agents
-                },
+                agents: { agents::Agents::open(std::env::var("TM2_SESSION").ok()) },
                 started: Some(started),
                 bench: bench.then(Vec::new),
                 #[cfg(target_os = "macos")]
@@ -146,11 +127,7 @@ struct App {
     section: usize,
     reviews: Reviews,
     agents: agents::Agents,
-    jobs: jobs::Jobs,
-    feeds: feed::Feeds,
     settings: settings::Settings,
-    /// The pull request selected in the Inbox, by address.
-    picked: Option<String>,
     /// Open the section's form at start; used for screenshots.
     form: bool,
     /// The pending total the window title last showed.
@@ -189,7 +166,7 @@ impl eframe::App for App {
         if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::Comma)) {
             self.settings.show_window();
         }
-        for (i, key) in DIGITS.into_iter().enumerate() {
+        for (i, key) in DIGITS.into_iter().take(SECTIONS.len()).enumerate() {
             if ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, key)) {
                 self.section = i;
             }
@@ -197,11 +174,7 @@ impl eframe::App for App {
         // The window title carries the total, so it shows in the Dock menu, Mission Control and the task bar.
         // shortcut: a title count, not a Dock badge or tray icon; add those with platform code when wanted.
         let r = &self.reviews;
-        let total = r.pending()
-            + agents::pending(&r.sessions)
-            + jobs::pending(&r.jobs)
-            + inbox::pending(&r.mine)
-            + r.reported.iter().filter(|i| i.unread).count();
+        let total = r.pending() + agents::pending(&r.sessions, &r.panes);
         if self.titled != Some(total) {
             self.titled = Some(total);
             let title = if total > 0 {
@@ -224,26 +197,12 @@ impl eframe::App for App {
             self.settings.show_tab(&tab); // for screenshots of the Settings window
         }
         if self.form {
-            let r = &self.reviews;
-            match self.section {
-                AGENTS => self.agents.compose(),
-                JOBS => self.jobs.draft(String::new(), String::new()),
-                // The Inbox form needs the pull requests, which arrive a few frames in.
-                INBOX => {
-                    if let Some(pr) = r.mine.first() {
-                        self.picked = Some(pr.url.clone());
-                        let picked = inbox::draft(pr, &r.repos);
-                        self.jobs.draft(picked.0, picked.1);
-                    }
-                }
-                _ => {}
+            if self.section == AGENTS {
+                self.agents.compose();
             }
-            self.form = self.section == INBOX && r.mine.is_empty();
+            self.form = false;
         }
         let reviewing = self.section == 0;
-        // Signals, Ideas, Security and Support all show what feeds reported into them.
-        let fed = (4..=7).contains(&self.section);
-        let name = SECTIONS[self.section].name;
         if reviewing {
             self.reviews.keys(ctx);
         }
@@ -262,10 +221,7 @@ impl eframe::App for App {
                 for (i, s) in SECTIONS.iter().enumerate() {
                     let pending = match i {
                         0 => self.reviews.pending(),
-                        AGENTS => agents::pending(&self.reviews.sessions),
-                        INBOX => inbox::pending(&self.reviews.mine),
-                        JOBS => jobs::pending(&self.reviews.jobs),
-                        4..=7 => feed::pending(&self.reviews.reported, s.name),
+                        AGENTS => agents::pending(&self.reviews.sessions, &self.reviews.panes),
                         _ => 0,
                     };
                     let chosen = i == self.section;
@@ -386,34 +342,9 @@ impl eframe::App for App {
                         ui.separator();
                         ui.selectable_value(&mut self.by_feature, false, "By Profile");
                         ui.selectable_value(&mut self.by_feature, true, "By Feature");
-                    } else if fed {
-                        ui.separator();
-                        self.feeds.toolbar(
-                            ui,
-                            &mut self.reviews.reported,
-                            name,
-                            &self.reviews.loader.asks,
-                        );
-                    } else if self.section == INBOX {
-                        ui.separator();
-                        let r = &self.reviews;
-                        if let Some((repo, request)) =
-                            inbox::toolbar(ui, &r.mine, &self.picked, &r.repos)
-                        {
-                            self.jobs.draft(repo, request);
-                            self.section = JOBS;
-                        }
-                    } else if self.section == JOBS {
-                        ui.separator();
-                        self.jobs
-                            .toolbar(ui, &mut self.reviews.jobs, &self.reviews.loader.asks);
                     } else if self.section == AGENTS {
                         ui.separator();
-                        self.agents.toolbar(
-                            ui,
-                            &mut self.reviews.sessions,
-                            &self.reviews.loader.asks,
-                        );
+                        self.agents.toolbar(ui);
                     }
                 });
             });
@@ -428,15 +359,10 @@ impl eframe::App for App {
                     } else if self.section == USAGE {
                         usage::status(ui, &self.reviews.usage);
                     } else if self.section == AGENTS {
-                        self.agents.status(ui, &self.reviews.sessions);
+                        self.agents
+                            .status(ui, &self.reviews.sessions, &self.reviews.panes);
                     } else if self.section == LOG {
                         log::status(ui, &self.reviews.audit);
-                    } else if self.section == INBOX {
-                        inbox::status(ui, &self.reviews.mine, &self.reviews.queue);
-                    } else if self.section == JOBS {
-                        self.jobs.status(ui, &self.reviews.jobs);
-                    } else if fed {
-                        self.feeds.status(ui, &self.reviews.reported, name);
                     }
                     // What the daemon is calling out for right now, in every section.
                     if let Some(first) = self.reviews.activity.first() {
@@ -458,26 +384,20 @@ impl eframe::App for App {
         // Usage is one full-width table, so it has no list pane.
         // Reviews keeps its detail pane closed until asked; the list then has the whole window.
         let alone = reviewing && !self.reviews.open;
-        if ![USAGE, LOG, INBOX].contains(&self.section) && !alone {
+        if ![USAGE, LOG].contains(&self.section) && !alone {
             SidePanel::left("list")
                 .default_width(470.)
                 .width_range(450.0..=(ctx.content_rect().width() - 620.).max(450.))
                 .resizable(true)
                 .frame(Frame::NONE.fill(SIDE))
                 .show(ctx, |ui| {
-                    if fed {
-                        self.feeds.list(
+                    if self.section == AGENTS {
+                        self.agents.list(
                             ui,
-                            &mut self.reviews.reported,
-                            name,
+                            &mut self.reviews.sessions,
+                            &self.reviews.panes,
                             &self.reviews.loader.asks,
                         );
-                    } else if self.section == JOBS {
-                        self.jobs
-                            .list(ui, &mut self.reviews.jobs, &self.reviews.loader.asks);
-                    } else if self.section == AGENTS {
-                        self.agents
-                            .list(ui, &mut self.reviews.sessions, &self.reviews.loader.asks);
                     } else if reviewing {
                         self.reviews.list(ui);
                     } else {
@@ -505,24 +425,6 @@ impl eframe::App for App {
                     };
                     return usage::table(ui, rows, self.by_feature);
                 }
-                if fed {
-                    if let Some(request) = self.feeds.detail(ui, &self.reviews.reported, name) {
-                        self.jobs.draft(String::new(), request);
-                        self.section = JOBS;
-                    }
-                    return;
-                }
-                if self.section == JOBS {
-                    return self.jobs.detail(ui, &self.reviews.jobs);
-                }
-                if self.section == INBOX {
-                    return inbox::table(
-                        ui,
-                        &self.reviews.mine,
-                        &self.reviews.queue,
-                        &mut self.picked,
-                    );
-                }
                 if self.section == LOG {
                     return log::table(ui, &self.reviews.audit);
                 }
@@ -530,6 +432,8 @@ impl eframe::App for App {
                     return self.agents.detail(
                         ui,
                         &mut self.reviews.sessions,
+                        &self.reviews.panes,
+                        &self.reviews.repos,
                         &self.reviews.loader.asks,
                     );
                 }
@@ -552,14 +456,8 @@ impl eframe::App for App {
             models.sort();
             models.dedup();
             self.settings
-                .window(ctx, &self.reviews.repos, &models, &self.reviews.loader.asks);
+                .window(ctx, &models, &self.reviews.loader.asks);
         }
-        self.jobs.dialog(
-            ctx,
-            &mut self.reviews.jobs,
-            &self.reviews.repos,
-            &self.reviews.loader.asks,
-        );
         self.agents.dialog(
             ctx,
             &mut self.reviews.sessions,

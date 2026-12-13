@@ -18,25 +18,11 @@ fn start() -> Res<()> {
         Some("daemon") => tm2_daemon::run().map_err(|e| e as _),
         Some("run") if args.len() > 1 => run(&args[1], &args[2..]),
         Some("usage") => usage(),
-        Some("feed") if args.len() == 2 => feed(&args[1]),
         Some(_) => {
-            eprintln!("usage: tm2 [daemon | run <profile> [prompt] | usage | feed <name>]");
+            eprintln!("usage: tm2 [daemon | run <profile> [prompt] | usage]");
             std::process::exit(2);
         }
     }
-}
-
-/// Runs one feed now, whether or not it is enabled or due.
-fn feed(name: &str) -> Res<()> {
-    let store = Store::open_default()?;
-    let config = tm2_runners::Config::load().map_err(|e| e as Box<dyn std::error::Error>)?;
-    let feeds = tm2_runners::Feed::all();
-    let (stem, feed) = feeds
-        .iter()
-        .find(|(stem, _)| stem == name)
-        .ok_or(format!("No feed file is called {name}.toml."))?;
-    tm2_daemon::run_feed(&store, &config, stem, feed);
-    Ok(())
 }
 
 /// Runs one prompt through a profile and prints the answer. With no prompt, reads standard input.

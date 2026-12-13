@@ -41,18 +41,12 @@ pub struct Reviews {
     pub usage: Vec<tm2_core::Usage>,
     /// The same runs totalled per feature and profile.
     pub usage_features: Vec<tm2_core::Usage>,
-    /// The Trunk merge queue, for the Inbox.
-    pub queue: tm2_core::Queue,
-    /// Git repositories on this machine, for the New Job and New Session forms.
+    /// What tmux says about each agent's terminal.
+    pub panes: Vec<crate::tmux::Pane>,
+    /// Git repositories on this machine, for the New Session form.
     pub repos: Vec<String>,
     /// Outside calls in progress, for the status bar. Same shortcut as `usage`.
     pub activity: Vec<String>,
-    /// The user's own pull requests, for the Inbox section. Same shortcut as `usage`.
-    pub mine: Vec<Pr>,
-    /// Autonomous jobs, for the Jobs section. Same shortcut as `usage`.
-    pub jobs: Vec<tm2_core::Job>,
-    /// What the feeds reported, for Signals, Ideas, Security and Support. Same shortcut as `usage`.
-    pub reported: Vec<tm2_core::Item>,
     /// The audit log, for the Log section. Same shortcut as `usage`.
     pub audit: Vec<tm2_core::Event>,
     /// Agent sessions, for the Agents section. Same shortcut as `usage`.
@@ -110,13 +104,10 @@ impl Reviews {
                 .and_then(|s| s.parse().ok()),
             usage: Vec::new(),
             usage_features: Vec::new(),
-            queue: tm2_core::Queue::default(),
+            panes: Vec::new(),
             repos: Vec::new(),
             activity: Vec::new(),
             audit: Vec::new(),
-            reported: Vec::new(),
-            jobs: Vec::new(),
-            mine: Vec::new(),
             sessions: Vec::new(),
             dismissed: Vec::new(),
             show_dismissed: false,
@@ -246,14 +237,11 @@ impl Reviews {
                 self.usage = usage;
                 self.usage_features = features;
             }
-            Update::Queue(queue) => self.queue = queue,
             Update::Repos(repos) => self.repos = repos,
             Update::Activity(activity) => self.activity = activity,
             Update::Audit(audit) => self.audit = audit,
-            Update::Items(items) => self.reported = items,
-            Update::Jobs(jobs) => self.jobs = jobs,
-            Update::Mine(mine) => self.mine = mine,
             Update::Sessions(sessions) => self.sessions = sessions,
+            Update::Panes(panes) => self.panes = panes,
             Update::Dismissed(urls) => {
                 self.dismissed = urls;
                 self.refilter();
@@ -737,12 +725,21 @@ impl Reviews {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.add(Label::new(bold(&pr.title, 17.)).truncate());
-                    ui.label(
-                        RichText::new(format!("#{}", pr.number))
-                            .size(16.)
-                            .color(MUTED),
-                    );
+                    end(ui, |ui| {
+                        close = ui
+                            .button("🗙")
+                            .on_hover_text("Close this pane (Esc)")
+                            .clicked();
+                        // The title gives way to the button, never the other way round.
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(format!("#{}", pr.number))
+                                    .size(16.)
+                                    .color(MUTED),
+                            );
+                            ui.add(Label::new(bold(&pr.title, 17.)).truncate());
+                        });
+                    });
                 });
                 ui.add_space(4.);
                 {
@@ -768,8 +765,9 @@ impl Reviews {
                 }
                 // This pull request's actions, grouped: decide, look further, set aside.
                 ui.add_space(8.);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.;
+                // Wraps onto a second line when the pane is narrow, so nothing runs past its edge.
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(6., 6.);
                     let button = ui.add_enabled(!reviewed, Button::new(&stamp_name));
                     stamp |= button
                         .on_hover_text("Approve this pull request on GitHub, after you confirm, with any agent comments you ticked")
@@ -801,12 +799,6 @@ impl Reviews {
                             "Hide this pull request from the queue without reviewing it (⌘D)"
                         })
                         .clicked();
-                    end(ui, |ui| {
-                        close = ui
-                            .button("🗙")
-                            .on_hover_text("Close this pane (Esc)")
-                            .clicked();
-                    });
                 });
             });
         // What the review banner's buttons ask for, applied once `pr` is no longer borrowed.
@@ -953,26 +945,18 @@ impl Reviews {
                     drop(ui.label(small("Nobody has commented on the code yet.")))
                 }
                 Some(found) => {
-                    for thread in &found.threads {
-                        ui.horizontal(|ui| {
-                            // A thread on a whole file, or on a line since changed, has no line.
-                            let place = match thread.line {
-                                0 => thread.path.clone(),
-                                line => format!("{}:{line}", thread.path),
-                            };
-                            ui.label(small(place).monospace().color(INK));
-                            match thread.resolved {
-                                true => ui.label(small("resolved")),
-                                false => ui.label(small("open").color(AMBER)),
-                            };
-                        });
-                        for (who, said) in &thread.comments {
-                            ui.label(bold(who, 12.));
-                            ui.label(said);
-                        }
-                        ui.add_space(6.);
-                        ui.separator();
-                        ui.add_space(6.);
+                    let open = found.threads.iter().filter(|t| !t.resolved).count();
+                    ui.label(small(format!(
+                        "{open} open  ·  {} resolved",
+                        found.threads.len() - open
+                    )));
+                    ui.add_space(6.);
+                    // Open threads first: they are the ones still waiting on someone.
+                    let mut threads: Vec<_> = found.threads.iter().collect();
+                    threads.sort_by_key(|t| t.resolved);
+                    for thread in threads {
+                        thread_card(ui, thread);
+                        ui.add_space(10.);
                     }
                 }
             }),
@@ -1575,6 +1559,8 @@ fn diff_view(
     }
     area.show_rows(ui, DIFF_ROW, diff.rows.len() + marks.len(), |ui, range| {
         let width = width.max(ui.available_width());
+        // The scroll area's own painter: it clips to the area, so rows never draw over the tabs above.
+        let painter = ui.painter().clone();
         for shown in range {
             // Comment i is drawn on the line after its row, so it sits at row + i + 1.
             let before = marks
@@ -1653,6 +1639,63 @@ fn tone_or_ink(tone: Tone) -> Color32 {
     } else {
         tone.color()
     }
+}
+
+/// One review thread: where it is and whether it is settled, then each comment under its author.
+fn thread_card(ui: &mut Ui, thread: &tm2_core::Thread) {
+    let edge = Color32::from_rgb(222, 228, 236);
+    Frame::NONE
+        .stroke(Stroke::new(1_f32, edge))
+        .corner_radius(6)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            Frame::NONE
+                .fill(STRIPE)
+                .corner_radius(CornerRadius {
+                    nw: 6,
+                    ne: 6,
+                    ..Default::default()
+                })
+                .inner_margin(Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        // A thread on a whole file, or on a line since changed, has no line.
+                        let place = match thread.line {
+                            0 => thread.path.clone(),
+                            line => format!("{}:{line}", thread.path),
+                        };
+                        ui.add(Label::new(small(place).monospace().color(INK)).truncate());
+                        end(ui, |ui| {
+                            let (text, color) = match thread.resolved {
+                                true => ("Resolved", MUTED),
+                                false => ("Open", AMBER),
+                            };
+                            ui.label(bold(text, 11.).color(color));
+                        });
+                    });
+                });
+            Frame::NONE
+                .inner_margin(Margin::symmetric(12, 8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    for (i, (who, said)) in thread.comments.iter().enumerate() {
+                        if i > 0 {
+                            ui.add_space(4.);
+                            let r = ui.available_rect_before_wrap();
+                            ui.painter()
+                                .hline(r.x_range(), r.top(), Stroke::new(1_f32, edge));
+                            ui.add_space(6.);
+                        }
+                        let reply = if i == 0 { "" } else { "  replied" };
+                        ui.horizontal(|ui| {
+                            ui.label(bold(who, 12.));
+                            ui.label(small(reply).color(MUTED));
+                        });
+                        markdown(ui, said);
+                    }
+                });
+        });
 }
 
 #[cfg(test)]

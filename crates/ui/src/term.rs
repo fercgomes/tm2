@@ -8,7 +8,7 @@ use alacritty_terminal::event_loop::{EventLoop, Notifier};
 use alacritty_terminal::grid::{Dimensions, Scroll};
 use alacritty_terminal::sync::FairMutex;
 use alacritty_terminal::term::test::TermSize;
-use alacritty_terminal::term::{Config, Term, cell::Flags};
+use alacritty_terminal::term::{Config, Term, TermMode, cell::Flags};
 use alacritty_terminal::tty;
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use eframe::egui::*;
@@ -44,11 +44,17 @@ pub struct Terminal {
     input: Notifier,
     proxy: Proxy,
     size: (usize, usize),
+    /// Wheel movement not yet a whole line.
+    wheel: f32,
 }
 
 impl Terminal {
-    /// Starts the user's shell in a folder.
-    pub fn start(ctx: &Context, folder: &str) -> std::io::Result<Self> {
+    /// Starts a program in a folder: the given one, or the user's shell.
+    pub fn start(
+        ctx: &Context,
+        folder: &str,
+        program: Option<(String, Vec<String>)>,
+    ) -> std::io::Result<Self> {
         let proxy = Proxy {
             ctx: ctx.clone(),
             exited: Arc::default(),
@@ -62,6 +68,7 @@ impl Terminal {
             cell_height: 16,
         };
         let mut options = tty::Options {
+            shell: program.map(|(p, args)| tty::Shell::new(p, args)),
             working_directory: Some(folder.into()),
             ..Default::default()
         };
@@ -84,6 +91,7 @@ impl Terminal {
             input,
             proxy,
             size: (cols, lines),
+            wheel: 0.,
         })
     }
 
@@ -133,19 +141,34 @@ impl Terminal {
             }
         }
         if response.hovered() {
-            let lines = ui.input(|i| i.smooth_scroll_delta.y / cell.y) as i32;
+            // Wheel movement is kept until it adds up to whole lines, so slow scrolls still move.
+            self.wheel += ui.input(|i| i.smooth_scroll_delta.y) / cell.y;
+            let lines = self.wheel as i32;
+            self.wheel -= lines as f32;
             if lines != 0 {
-                self.term.lock().scroll_display(Scroll::Delta(lines));
+                let mouse = self.term.lock().mode().intersects(TermMode::MOUSE_MODE);
+                if mouse {
+                    // The program (tmux, an agent's screen) asked for the mouse: send it wheel clicks
+                    // at the pointer, in SGR form. 64 is wheel up, 65 wheel down.
+                    let at = ui.input(|i| i.pointer.hover_pos()).unwrap_or(rect.min) - rect.min;
+                    let (col, row) = ((at.x / cell.x) as usize + 1, (at.y / cell.y) as usize + 1);
+                    let button = if lines > 0 { 64 } else { 65 };
+                    let click = format!("\x1b[<{button};{col};{row}M");
+                    self.input
+                        .notify(click.repeat(lines.unsigned_abs() as usize).into_bytes());
+                } else {
+                    self.term.lock().scroll_display(Scroll::Delta(lines));
+                }
             }
         }
 
         let painter = ui.painter_at(rect.expand(6.));
-        painter.rect_filled(rect.expand(6.), 0, PAPER);
+        painter.rect_filled(rect.expand(6.), 0, BG);
         let term = self.term.lock();
         let content = term.renderable_content();
         let offset = content.display_offset as i32;
         // Cells are drawn as runs of one color, so a full screen is a few hundred shapes, not thousands.
-        let mut run = (String::new(), pos2(0., 0.), INK);
+        let mut run = (String::new(), pos2(0., 0.), FG);
         let flush = |run: &mut (String, Pos2, Color32)| {
             if !run.0.trim_end().is_empty() {
                 painter.text(run.1, Align2::LEFT_TOP, &run.0, font.clone(), run.2);
@@ -157,11 +180,11 @@ impl Terminal {
             let (line, column) = (cell_at.point.line.0 + offset, cell_at.point.column.0);
             let at = rect.min + vec2(column as f32 * cell.x, line as f32 * cell.y);
             let inverse = cell_at.cell.flags.contains(Flags::INVERSE);
-            let (mut fg, mut bg) = (color(cell_at.cell.fg, INK), color(cell_at.cell.bg, PAPER));
+            let (mut fg, mut bg) = (color(cell_at.cell.fg, FG), color(cell_at.cell.bg, BG));
             if inverse {
                 (fg, bg) = (bg, fg);
             }
-            if bg != PAPER {
+            if bg != BG {
                 painter.rect_filled(Rect::from_min_size(at, cell), 0, bg);
             }
             if (line, column) != (last.0, last.1 + 1) || fg != run.2 {
@@ -186,7 +209,7 @@ impl Terminal {
             );
         let block = Rect::from_min_size(at, cell);
         if focused {
-            painter.rect_filled(block, 0, INK.gamma_multiply(0.45));
+            painter.rect_filled(block, 0, FG.gamma_multiply(0.55));
         } else {
             painter.rect_stroke(block, 0, Stroke::new(1_f32, MUTED), StrokeKind::Inside);
         }
@@ -246,26 +269,30 @@ impl Terminal {
     }
 }
 
-/// A terminal color on the app's light background.
+/// Terminals are dark, as agents' screens expect, inside the light app.
+const BG: Color32 = Color32::from_rgb(28, 30, 34);
+const FG: Color32 = Color32::from_rgb(220, 222, 226);
+
+/// A terminal color on the dark background.
 fn color(color: Color, default: Color32) -> Color32 {
-    // The sixteen named colors, darkened enough to read on white.
+    // The sixteen named colors, bright enough to read on the dark background.
     const NAMED: [(u8, u8, u8); 16] = [
-        (40, 40, 40),
-        (190, 30, 40),
-        (20, 130, 50),
-        (150, 110, 0),
-        (30, 90, 200),
-        (150, 50, 170),
-        (10, 130, 140),
-        (120, 120, 120),
-        (90, 90, 90),
-        (220, 50, 60),
-        (30, 160, 70),
-        (180, 140, 10),
-        (60, 120, 230),
-        (180, 80, 200),
-        (20, 160, 170),
-        (60, 60, 60),
+        (40, 42, 46),
+        (224, 90, 90),
+        (120, 200, 110),
+        (220, 190, 100),
+        (100, 160, 240),
+        (200, 130, 220),
+        (90, 200, 200),
+        (200, 202, 206),
+        (100, 104, 110),
+        (255, 120, 120),
+        (150, 230, 140),
+        (240, 215, 130),
+        (140, 190, 255),
+        (225, 160, 240),
+        (130, 225, 225),
+        (240, 242, 245),
     ];
     let named = |i: usize| {
         NAMED
@@ -284,57 +311,5 @@ fn color(color: Color, default: Color32) -> Color32 {
             Color32::from_rgb(level(i / 36), level(i / 6 % 6), level(i % 6))
         }
         Color::Indexed(i) => Color32::from_gray(8 + (i - 232) * 10),
-    }
-}
-
-/// The terminals that are open, by the folder each runs in.
-#[derive(Default)]
-pub struct Terminals {
-    open: Vec<(String, Terminal)>,
-    /// The folder is shown as a terminal in place of the usual detail pane.
-    pub shown: bool,
-}
-
-impl Terminals {
-    /// A toolbar button that switches the detail pane to a terminal and back.
-    pub fn toggle(&mut self, ui: &mut Ui, enabled: bool) {
-        let button = ui.add_enabled(enabled, Button::new("Terminal").selected(self.shown));
-        if button
-            .on_hover_text("A shell in this folder, in place of the pane on the right")
-            .clicked()
-        {
-            self.shown = !self.shown;
-        }
-    }
-
-    /// Draws the terminal for a folder, starting its shell on first use.
-    pub fn show(&mut self, ui: &mut Ui, folder: &str) {
-        self.open.retain(|(_, terminal)| !terminal.exited());
-        let at = match self.open.iter().position(|(f, _)| f == folder) {
-            Some(at) => at,
-            None => {
-                // shortcut: starting the shell is a process call in a frame, a few milliseconds once per folder; move it to the loader thread if it ever shows.
-                match Terminal::start(ui.ctx(), folder) {
-                    Ok(terminal) => {
-                        // Each terminal holds a shell and its history, so only a few stay open.
-                        if self.open.len() == 4 {
-                            self.open.remove(0);
-                        }
-                        self.open.push((folder.to_owned(), terminal));
-                        self.open.len() - 1
-                    }
-                    Err(error) => {
-                        ui.label(
-                            RichText::new(format!(
-                                "    Could not start a shell in {folder}: {error}"
-                            ))
-                            .color(AMBER),
-                        );
-                        return;
-                    }
-                }
-            }
-        };
-        self.open[at].1.show(ui);
     }
 }

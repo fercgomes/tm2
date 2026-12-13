@@ -19,20 +19,14 @@ pub enum Update {
     Threads(String, tm2_core::Threads),
     /// Outside calls the daemon is making right now, as short labels.
     Activity(Vec<String>),
-    /// What the feeds reported, newest first.
-    Items(Vec<tm2_core::Item>),
-    /// Autonomous jobs, newest first.
-    Jobs(Vec<tm2_core::Job>),
-    /// The user's own open pull requests, most urgent first.
-    Mine(Vec<Pr>),
     /// The newest audit log entries, newest first.
     Audit(Vec<tm2_core::Event>),
     /// Agent sessions, newest first.
     Sessions(Vec<tm2_core::Session>),
-    /// Usage totals per profile and model.
+    /// What tmux says about each agent's terminal.
+    Panes(Vec<crate::tmux::Pane>),
+    /// Usage totals per profile and model, and per feature and profile.
     Usage(Vec<tm2_core::Usage>, Vec<tm2_core::Usage>),
-    /// The Trunk merge queue as last read.
-    Queue(tm2_core::Queue),
     /// Git repositories found under the home folder, for choosing where an agent works.
     Repos(Vec<String>),
     /// URLs of pull requests the user has hidden.
@@ -58,13 +52,12 @@ pub enum Ask {
     /// Throw away the agents' review of a pull request so the daemon makes a new one.
     Rereview(String),
     /// Store a new or changed agent session; the daemon answers its waiting message.
-    Session(Box<tm2_core::Session>),
+    /// Start an agent in tmux with its first message, and remember it.
+    /// With a branch, the agent works in a new worktree of the folder's repository on that branch.
+    Session(Box<tm2_core::Session>, String, Option<String>),
+    /// Store a changed agent session: seen output, or a new name.
+    Seen(Box<tm2_core::Session>),
     DeleteSession(String),
-    /// Store a new or changed job; the daemon runs it while its state is "running".
-    Job(Box<tm2_core::Job>),
-    DeleteJob(String),
-    /// Store a changed feed item, such as one now read.
-    Item(Box<tm2_core::Item>),
     /// Hide a pull request from the queue, or show it again.
     Dismiss(String, bool),
 }
@@ -77,6 +70,22 @@ pub struct Loader {
 pub fn start(ctx: Context, mut want: Option<String>) -> Loader {
     let (send, updates) = channel();
     let (asks, asked) = channel();
+    // tmux is asked about the agents' terminals once a second, and the window hears only of changes.
+    let (panes, wake) = (send.clone(), ctx.clone());
+    std::thread::spawn(move || {
+        let mut last = None;
+        loop {
+            let now = crate::tmux::list();
+            if last.as_ref() != Some(&now) {
+                if panes.send(Update::Panes(now.clone())).is_err() {
+                    return;
+                }
+                wake.request_repaint();
+                last = Some(now);
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    });
     std::thread::spawn(move || {
         let Ok(store) = Store::open_default() else {
             return;
@@ -93,26 +102,12 @@ pub fn start(ctx: Context, mut want: Option<String>) -> Loader {
                 let prs: Vec<Pr> = store.load("pr").unwrap_or_default();
                 send.send(Update::Activity(store.load("activity").unwrap_or_default()))
                     .ok();
-                // shortcut: every job's stage outputs are loaded; load only the open one when there are hundreds.
-                let mut jobs: Vec<tm2_core::Job> = store.load("job").unwrap_or_default();
-                jobs.sort_by_key(|j| std::cmp::Reverse(j.created));
-                send.send(Update::Jobs(jobs)).ok();
-                // shortcut: reads every item to show the newest 500; prune old read items once there are thousands.
-                let mut items: Vec<tm2_core::Item> = store.load("item").unwrap_or_default();
-                items.sort_by_key(|i| std::cmp::Reverse(i.at));
-                items.truncate(500);
-                send.send(Update::Items(items)).ok();
-                let mut mine: Vec<Pr> = store.load("mine").unwrap_or_default();
-                mine.sort_by_key(|pr| (crate::inbox::needs(pr).is_none(), pr.waiting));
-                send.send(Update::Mine(mine)).ok();
                 // shortcut: reads the whole log to show the newest 500; query by id range once it is large.
                 let mut log: Vec<tm2_core::Event> = store.load("audit").unwrap_or_default();
                 log.sort_by_key(|e| std::cmp::Reverse(e.at));
                 log.truncate(500);
                 send.send(Update::Audit(log)).ok();
-                // shortcut: every session's full transcript is loaded; load only the open one when there are hundreds.
-                let mut sessions: Vec<tm2_core::Session> =
-                    store.load("session").unwrap_or_default();
+                let mut sessions: Vec<tm2_core::Session> = store.load("agent").unwrap_or_default();
                 sessions.sort_by_key(|s| std::cmp::Reverse(s.created));
                 send.send(Update::Sessions(sessions)).ok();
                 // Each picture is sent once, when its file is ready.
@@ -144,12 +139,6 @@ pub fn start(ctx: Context, mut want: Option<String>) -> Loader {
                 });
                 send.send(Update::Usage(tm2_core::usage(runs), by_feature))
                     .ok();
-                let queue = store
-                    .get("queue", "trunk")
-                    .ok()
-                    .flatten()
-                    .and_then(|s| serde_json::from_str(&s).ok());
-                send.send(Update::Queue(queue.unwrap_or_default())).ok();
                 send.send(Update::Triage(
                     store.load_keyed("triage").unwrap_or_default(),
                 ))
@@ -235,39 +224,41 @@ pub fn start(ctx: Context, mut want: Option<String>) -> Loader {
                         }
                         continue;
                     }
-                    Ok(Ask::Session(session)) => {
-                        store.save("session", &session.id, &*session).ok();
+                    Ok(Ask::Session(mut session, message, branch)) => {
+                        let made = match branch {
+                            Some(branch) => {
+                                crate::tmux::worktree(&session.cwd, &branch, &session.id)
+                                    .map(|path| session.cwd = path)
+                            }
+                            None => Ok(()),
+                        };
+                        session.worktree = crate::tmux::branch_if_worktree(&session.cwd);
+                        let started = made.and_then(|()| {
+                            crate::tmux::start(
+                                &session.id,
+                                &session.profile,
+                                &session.cwd,
+                                &message,
+                            )
+                        });
+                        let what = if let Err(error) = started {
+                            session.error = Some(error);
+                            "Could not start an agent"
+                        } else {
+                            "Started an agent"
+                        };
+                        tm2_core::audit(&store, "you", what, &session.cwd, &session.title);
+                        store.save("agent", &session.id, &*session).ok();
                         continue;
                     }
-                    Ok(Ask::Job(job)) => {
-                        let subject = job.request.lines().next().unwrap_or("");
-                        tm2_core::audit(
-                            &store,
-                            "you",
-                            &format!("Set job to {}", job.state),
-                            subject,
-                            &job.repo,
-                        );
-                        store.save("job", &job.id, &*job).ok();
-                        continue;
-                    }
-                    Ok(Ask::Item(item)) => {
-                        store.save("item", &item.id, &*item).ok();
-                        continue;
-                    }
-                    Ok(Ask::DeleteJob(id)) => {
-                        tm2_core::audit(&store, "you", "Deleted a job", &id, "");
-                        let job = store.get("job", &id).ok().flatten();
-                        let job = job.and_then(|j| serde_json::from_str::<tm2_core::Job>(&j).ok());
-                        store.remove("job", &id).ok();
-                        if let Some(job) = job.filter(|j| !j.worktree.is_empty()) {
-                            // Off this thread: removing a large checkout takes a while.
-                            std::thread::spawn(move || remove_worktree(&job));
-                        }
+                    Ok(Ask::Seen(session)) => {
+                        store.save("agent", &session.id, &*session).ok();
                         continue;
                     }
                     Ok(Ask::DeleteSession(id)) => {
-                        store.remove("session", &id).ok();
+                        crate::tmux::kill(&id);
+                        tm2_core::audit(&store, "you", "Closed an agent", &id, "");
+                        store.remove("agent", &id).ok();
                         continue;
                     }
                     Ok(Ask::Rereview(url)) => {
@@ -352,22 +343,4 @@ fn repos() -> Vec<String> {
     }
     found.sort();
     found
-}
-
-/// Removes a deleted job's worktree and logs the outcome. Git refuses when it holds uncommitted changes, which is what keeps them.
-fn remove_worktree(job: &tm2_core::Job) {
-    let run = std::process::Command::new("git")
-        .args(["-C", &job.repo, "worktree", "remove", &job.worktree])
-        .output();
-    let (what, detail) = match run {
-        Ok(out) if out.status.success() => ("Removed a job's worktree", String::new()),
-        Ok(out) => (
-            "Kept a job's worktree",
-            String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-        ),
-        Err(e) => ("Kept a job's worktree", e.to_string()),
-    };
-    if let Ok(store) = tm2_core::Store::open_default() {
-        tm2_core::audit(&store, "tm2", what, &job.worktree, &detail);
-    }
 }

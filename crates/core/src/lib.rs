@@ -154,135 +154,24 @@ pub struct Thread {
     pub comments: Vec<(String, String)>,
 }
 
-/// The Trunk merge queue as last read, or why it could not be read.
-#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
-#[serde(default)]
-pub struct Queue {
-    pub error: Option<String>,
-    pub items: Vec<Queued>,
-}
-
-#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
-#[serde(default)]
-pub struct Queued {
-    /// Trunk's word for it, such as "Testing" or "Pending".
-    pub state: String,
-    pub number: u32,
-    pub title: String,
-}
-
-/// Reads the output of `trunk merge status`: one line per pull request, as state, #number, title.
-// shortcut: follows the line format the old Herdr inbox parsed; not checked against live output (Trunk is not logged in here).
-pub fn parse_queue(output: &str) -> Vec<Queued> {
-    // Longer names first, so "Pending Failure" is not read as "Pending".
-    const STATES: [&str; 8] = [
-        "Pending Failure",
-        "Tests Passed",
-        "Not Ready",
-        "Cancelled",
-        "Pending",
-        "Testing",
-        "Failed",
-        "Merged",
-    ];
-    let line = |line: &str| {
-        let state = STATES.iter().find(|s| line.contains(**s))?;
-        let rest = line[line.find(state)? + state.len()..]
-            .trim_start()
-            .strip_prefix('#')?;
-        let digits = rest.chars().take_while(char::is_ascii_digit).count();
-        let title = rest[digits..].trim().to_owned();
-        Some(Queued {
-            state: (*state).into(),
-            number: rest[..digits].parse().ok()?,
-            title,
-        })
-    };
-    output.lines().filter_map(line).collect()
-}
-
-/// Something a feed's agent reported into a section.
-#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
-#[serde(default)]
-pub struct Item {
-    /// The feed's file name, a colon, and the id the agent gave the item.
-    pub id: String,
-    /// The feed's display name.
-    pub feed: String,
-    pub section: String,
-    pub title: String,
-    pub summary: String,
-    pub url: String,
-    pub at: u64,
-    pub unread: bool,
-}
-
-/// A piece of work agents carry out on their own, stage by stage, in its own worktree.
-#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
-#[serde(default)]
-pub struct Job {
-    pub id: String,
-    pub request: String,
-    /// The repository the job branches from.
-    pub repo: String,
-    /// Where the job works; empty until the daemon has made it.
-    pub worktree: String,
-    /// Index of the next stage to run in the workflow.
-    pub stage: usize,
-    /// "running", "waiting" (for you, at a gate), "done", "failed" or "stopped".
-    pub state: String,
-    pub steps: Vec<Step>,
-    pub created: u64,
-    /// Changed state and the user has not opened it since.
-    pub unread: bool,
-}
-
-/// One stage of a job that has started.
-#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
-#[serde(default)]
-pub struct Step {
-    pub name: String,
-    /// None while the stage is running.
-    pub output: Option<String>,
-    pub error: Option<String>,
-    /// What the agent has said and done so far, while the stage is running.
-    pub partial: String,
-}
-
-/// A conversation with an agent in a folder, outside any workflow.
+/// A coding agent running in a terminal, in a folder. The terminal itself lives in tmux,
+/// so it outlives the window; this is what tm2 remembers about it.
 #[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
 #[serde(default)]
 pub struct Session {
     pub id: String,
+    /// The agent's command, such as "claude" or "codex".
     pub profile: String,
     pub cwd: String,
-    /// The agent's own id for the conversation, once the first turn has run.
-    pub agent_session: Option<String>,
-    pub turns: Vec<Turn>,
+    /// The first message, or the folder when there was none.
+    pub title: String,
     pub created: u64,
-    /// The agent answered and the user has not opened the session since.
-    pub unread: bool,
-}
-
-/// One message to the agent and what came back.
-#[derive(Serialize, Deserialize, Clone, Default, Debug, PartialEq)]
-#[serde(default)]
-pub struct Turn {
-    pub prompt: String,
-    /// None while the agent is still working.
-    pub answer: Option<String>,
+    /// When the user last looked at it, to tell new output from seen output.
+    pub seen: u64,
+    /// Why tmux could not start it.
     pub error: Option<String>,
-    /// What the agent has said and done so far, while it is still working.
-    pub partial: String,
-}
-
-impl Session {
-    /// The last message is waiting for the agent.
-    pub fn waiting(&self) -> bool {
-        self.turns
-            .last()
-            .is_some_and(|t| t.answer.is_none() && t.error.is_none())
-    }
+    /// The branch, when the folder is a git worktree other than the repository's main one.
+    pub worktree: Option<String>,
 }
 
 /// Usage totalled for one profile and model.
@@ -481,22 +370,6 @@ pub fn data_dir() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn reads_the_merge_queue() {
-        let out = "Trunk Merge Status [master] [running]\n  Pending Failure  #12  fix: a thing\n  Testing #7 feat: other\nnoise\n";
-        let queue = parse_queue(out);
-        assert_eq!(queue.len(), 2);
-        assert_eq!(
-            (
-                queue[0].state.as_str(),
-                queue[0].number,
-                queue[0].title.as_str()
-            ),
-            ("Pending Failure", 12, "fix: a thing")
-        );
-        assert_eq!((queue[1].state.as_str(), queue[1].number), ("Testing", 7));
-    }
 
     #[test]
     fn parses_utc_timestamps() {

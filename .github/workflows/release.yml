@@ -1,0 +1,42 @@
+# Builds tm2 for macOS and attaches it to a GitHub release when a version tag is pushed.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+          - target: x86_64-apple-darwin
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup target add ${{ matrix.target }}
+      - run: cargo build --release --locked -p tm2 --target ${{ matrix.target }}
+      - name: Package
+        run: |
+          name="tm2-${GITHUB_REF_NAME}-${{ matrix.target }}"
+          tar -czf "$name.tar.gz" -C target/${{ matrix.target }}/release tm2
+          shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: tm2-*
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" tm2-* --repo "$GITHUB_REPOSITORY" --generate-notes

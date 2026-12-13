@@ -9,10 +9,8 @@ use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use toml_edit::{DocumentMut, Item, value};
 
-const FEATURES: [&str; 5] = ["reviews", "agents", "jobs", "feeds", "cli"];
+const FEATURES: [&str; 3] = ["reviews", "agents", "cli"];
 const RUNNERS: [&str; 6] = ["claude", "codex", "pi", "opencode", "api", "jev"];
-/// The sections a feed can report into.
-const FED: [&str; 4] = ["Signals", "Ideas", "Security", "Support"];
 /// The secret store accounts tm2 reads, and what each is for.
 const KEYS: [(&str, &str); 2] = [
     (
@@ -25,7 +23,7 @@ const KEYS: [(&str, &str); 2] = [
     ),
 ];
 /// Prompt texts kept as files: (file, tab it shows on, title, what it is for).
-const TEXTS: [(&str, Tab, &str, &str); 4] = [
+const TEXTS: [(&str, Tab, &str, &str); 3] = [
     (
         "review/principles.md",
         Tab::Reviews,
@@ -44,12 +42,6 @@ const TEXTS: [(&str, Tab, &str, &str); 4] = [
         "Your long-term goals",
         "Given to the review agent to weigh direction and product fit.",
     ),
-    (
-        "care.md",
-        Tab::Feeds,
-        "What you care about",
-        "Every feed uses this to choose what is worth reporting.",
-    ),
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -57,8 +49,6 @@ enum Tab {
     General,
     Reviews,
     Agents,
-    Feeds,
-    Jobs,
     Keys,
 }
 
@@ -77,28 +67,6 @@ struct Price {
     cached: f64,
 }
 
-#[derive(Clone, PartialEq, Default)]
-struct Feed {
-    /// The file's name without its extension. Never shown; the feed's name is.
-    file: String,
-    section: String,
-    name: String,
-    enabled: bool,
-    every: i64,
-    profile: String,
-    /// One tool per line.
-    tools: String,
-    prompt: String,
-}
-
-#[derive(Clone, PartialEq, Default)]
-struct Stage {
-    name: String,
-    profile: String,
-    gate: bool,
-    prompt: String,
-}
-
 /// The main settings, with the defaults the rest of tm2 assumes when a key is absent.
 #[derive(Clone, PartialEq)]
 struct Values {
@@ -112,9 +80,8 @@ struct Values {
     slack_user: String,
     daily: f64,
     /// Daily limit per feature, in the order of `FEATURES`.
-    features: [f64; 5],
+    features: [f64; 3],
     every: i64,
-    checkout: String,
     api_url: String,
     api_key: String,
     profiles: Vec<Profile>,
@@ -158,7 +125,6 @@ impl Values {
             features: FEATURES
                 .map(|f| limits.and_then(|l| l.get(f)).and_then(number).unwrap_or(0.)),
             every: whole("sync", "every_seconds", 60),
-            checkout: text("trunk", "checkout"),
             api_url: text("api", "url"),
             api_key: text("api", "key"),
             profiles: tables("profiles")
@@ -182,7 +148,7 @@ impl Values {
     }
 
     /// The single-value settings as (table, key, value). An empty text or a zero limit means the key is absent.
-    fn rows(&self) -> [(&'static str, &'static str, Item); 11] {
+    fn rows(&self) -> [(&'static str, &'static str, Item); 10] {
         let text = |s: &str| match s.trim() {
             "" => Item::None,
             s => value(s),
@@ -198,7 +164,6 @@ impl Values {
             ("notifications", "slack_user", text(&self.slack_user)),
             ("budget", "daily", amount(self.daily)),
             ("sync", "every_seconds", value(self.every)),
-            ("trunk", "checkout", text(&self.checkout)),
         ]
     }
 }
@@ -300,82 +265,10 @@ fn apply(doc: &mut DocumentMut, now: &Values, saved: &Values) -> Vec<String> {
     changed
 }
 
-impl Feed {
-    fn read(file: String, doc: &DocumentMut) -> Self {
-        let text = |key: &str| doc.get(key).and_then(Item::as_str).unwrap_or("").to_owned();
-        let tools = doc.get("tools").and_then(Item::as_array);
-        let tools = tools.into_iter().flatten().filter_map(|t| t.as_str());
-        Self {
-            file,
-            section: text("section"),
-            name: text("name"),
-            enabled: doc.get("enabled").and_then(Item::as_bool).unwrap_or(false),
-            every: doc
-                .get("every_hours")
-                .and_then(Item::as_integer)
-                .unwrap_or(24),
-            profile: text("profile"),
-            tools: tools.collect::<Vec<_>>().join("\n"),
-            prompt: text("prompt").trim().to_owned(),
-        }
-    }
-
-    fn write(&self) -> String {
-        let mut doc = DocumentMut::new();
-        doc["section"] = value(&self.section);
-        doc["name"] = value(self.name.trim());
-        doc["enabled"] = value(self.enabled);
-        doc["every_hours"] = value(self.every);
-        doc["profile"] = value(self.profile.trim());
-        let tools = self.tools.lines().map(str::trim).filter(|t| !t.is_empty());
-        doc["tools"] = value(tools.collect::<toml_edit::Array>());
-        doc["prompt"] = value(self.prompt.trim());
-        doc.to_string()
-    }
-}
-
-fn read_stages(doc: &DocumentMut) -> Vec<Stage> {
-    let stages = doc.get("stage").and_then(Item::as_array_of_tables);
-    let text = |t: &toml_edit::Table, key: &str| {
-        t.get(key)
-            .and_then(Item::as_str)
-            .unwrap_or("")
-            .trim()
-            .to_owned()
-    };
-    stages
-        .into_iter()
-        .flat_map(|s| s.iter())
-        .map(|t| Stage {
-            name: text(t, "name"),
-            profile: text(t, "profile"),
-            gate: t.get("gate").and_then(Item::as_bool).unwrap_or(false),
-            prompt: text(t, "prompt"),
-        })
-        .collect()
-}
-
-fn write_stages(stages: &[Stage]) -> String {
-    let mut list = toml_edit::ArrayOfTables::new();
-    for stage in stages {
-        let mut table = toml_edit::Table::new();
-        table["name"] = value(stage.name.trim());
-        table["profile"] = value(stage.profile.trim());
-        table["gate"] = value(stage.gate);
-        table["prompt"] = value(stage.prompt.trim());
-        list.push(table);
-    }
-    let mut doc = DocumentMut::new();
-    doc["stage"] = Item::ArrayOfTables(list);
-    doc.to_string()
-}
-
 /// Everything the window edits, compared with what is on disk to know what to write.
 #[derive(Clone, PartialEq)]
 struct State {
     v: Values,
-    feeds: Vec<Feed>,
-    stages: Vec<Stage>,
     /// In the order of `TEXTS`.
     texts: Vec<String>,
 }
@@ -392,8 +285,6 @@ pub struct Settings {
     stale: bool,
     /// Why something could not be read or written.
     error: Option<String>,
-    /// The feed being edited, by position.
-    feed: usize,
     /// Per key: its account, whether the secret store has it (once looked up), and the value being typed.
     keys: Vec<(String, Option<bool>, String)>,
 }
@@ -422,24 +313,8 @@ fn load() -> (DocumentMut, State, Option<String>) {
         })
     };
     let doc = parse(read("config.toml"));
-    let mut feeds = Vec::new();
-    for file in std::fs::read_dir(dir().join("feeds"))
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
-        let path = file.path();
-        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-        if path.extension().is_some_and(|e| e == "toml") {
-            let doc = parse(std::fs::read_to_string(&path).unwrap_or_default());
-            feeds.push(Feed::read(stem.to_owned(), &doc));
-        }
-    }
-    feeds.sort_by(|a, b| (&a.section, &a.name).cmp(&(&b.section, &b.name)));
     let state = State {
         v: Values::read(&doc),
-        feeds,
-        stages: read_stages(&parse(read("workflows/job.toml"))),
         texts: TEXTS.iter().map(|t| read(t.0).trim().to_owned()).collect(),
     };
     (doc, state, error)
@@ -457,7 +332,6 @@ impl Default for Settings {
             saved: state,
             stale: false,
             error,
-            feed: 0,
             keys: Vec::new(),
         }
     }
@@ -477,8 +351,6 @@ impl Settings {
         self.tab = match name {
             "reviews" => Tab::Reviews,
             "agents" => Tab::Agents,
-            "feeds" => Tab::Feeds,
-            "jobs" => Tab::Jobs,
             "keys" => Tab::Keys,
             _ => Tab::General,
         };
@@ -511,43 +383,6 @@ impl Settings {
                     changed.extend(keys);
                 }
                 Err(e) => failed = Some(e),
-            }
-        }
-        if self.now.feeds != self.saved.feeds {
-            for gone in &self.saved.feeds {
-                if !self.now.feeds.iter().any(|f| f.file == gone.file) {
-                    std::fs::remove_file(dir().join(format!("feeds/{}.toml", gone.file))).ok();
-                    changed.push(format!("removed feed {}", gone.name));
-                }
-            }
-            let mut kept = Vec::new();
-            for feed in &self.now.feeds {
-                if self.saved.feeds.contains(feed) {
-                    kept.push(feed.clone());
-                    continue;
-                }
-                let text = feed.write();
-                let checked = tm2_runners::check::<tm2_runners::Feed>(&text);
-                match checked.and_then(|()| write(&format!("feeds/{}.toml", feed.file), &text)) {
-                    Ok(()) => {
-                        let state = if feed.enabled { "on" } else { "off" };
-                        changed.push(format!("feed {} ({state})", feed.name));
-                        kept.push(feed.clone());
-                    }
-                    Err(e) => failed = Some(format!("Feed {}: {e}", feed.name)),
-                }
-            }
-            self.saved.feeds = kept;
-        }
-        if self.now.stages != self.saved.stages {
-            let text = write_stages(&self.now.stages);
-            let checked = tm2_runners::check::<tm2_runners::Workflow>(&text);
-            match checked.and_then(|()| write("workflows/job.toml", &text)) {
-                Ok(()) => {
-                    self.saved.stages = self.now.stages.clone();
-                    changed.push("job stages".into());
-                }
-                Err(e) => failed = Some(format!("Job stages: {e}")),
             }
         }
         for (i, (file, _, title, _)) in TEXTS.iter().enumerate() {
@@ -593,14 +428,8 @@ impl Settings {
     }
 
     /// Draws the window while it is open. It is a window of its own, not a dialog over the main one.
-    /// `repos` and `models` are what this machine and past runs offer as choices.
-    pub fn window(
-        &mut self,
-        ctx: &Context,
-        repos: &[String],
-        models: &[String],
-        asks: &Sender<Ask>,
-    ) {
+    /// `models` are what past runs offer as choices.
+    pub fn window(&mut self, ctx: &Context, models: &[String], asks: &Sender<Ask>) {
         if !self.open {
             return;
         }
@@ -621,8 +450,6 @@ impl Settings {
                             (Tab::General, "General"),
                             (Tab::Reviews, "Reviews"),
                             (Tab::Agents, "Agents"),
-                            (Tab::Feeds, "Feeds"),
-                            (Tab::Jobs, "Jobs"),
                             (Tab::Keys, "Keys"),
                         ] {
                             ui.selectable_value(&mut self.tab, tab, name);
@@ -644,11 +471,9 @@ impl Settings {
                                     ui.add_space(6.);
                                 }
                                 match self.tab {
-                                    Tab::General => self.general(ui, repos),
+                                    Tab::General => self.general(ui),
                                     Tab::Reviews => self.reviews(ui),
                                     Tab::Agents => self.agents(ui, models),
-                                    Tab::Feeds => self.feeds(ui),
-                                    Tab::Jobs => self.jobs(ui),
                                     Tab::Keys => self.keys(ui, asks),
                                 }
                                 self.texts(ui);
@@ -687,7 +512,7 @@ impl Settings {
         }
     }
 
-    fn general(&mut self, ui: &mut Ui, repos: &[String]) {
+    fn general(&mut self, ui: &mut Ui) {
         let v = &mut self.now.v;
         ui.label(bold("Notifications", 13.));
         ui.checkbox(&mut v.notify, "Show system notifications");
@@ -716,7 +541,7 @@ impl Settings {
                 ui.label("All agents together");
                 ui.add(dollars(&mut v.daily));
                 ui.end_row();
-                for (i, name) in ["Reviews", "Agent sessions", "Jobs", "Feeds", "Command line"]
+                for (i, name) in ["Reviews", "Agent sessions", "Command line"]
                     .into_iter()
                     .enumerate()
                 {
@@ -731,10 +556,6 @@ impl Settings {
             ui.label("Sync every");
             ui.add(DragValue::new(&mut v.every).range(10..=3600).suffix(" s"));
         });
-
-        head(ui, "Merge queue");
-        ui.label("Checkout whose Trunk merge queue the Inbox shows");
-        folder_picker(ui, "trunk checkout", &mut v.checkout, repos);
     }
 
     fn reviews(&mut self, ui: &mut Ui) {
@@ -776,7 +597,7 @@ impl Settings {
         ui.label(bold("Profiles", 13.));
         note(
             ui,
-            "A profile names the agent and model for one kind of work: review and brief for pull requests, feed for feeds, and any name a job stage uses. A name without a profile is used as an agent with its own default model.",
+            "A profile names the agent and model for one kind of work: review and brief for pull requests. A name without a profile is used as an agent with its own default model.",
         );
         let mut gone = None;
         Grid::new("profiles")
@@ -886,160 +707,6 @@ impl Settings {
                 );
                 ui.end_row();
             });
-    }
-
-    /// Profile names a feed or a job stage can choose from: the profiles, then the agents themselves.
-    fn profile_names(&self) -> Vec<String> {
-        let named = self.now.v.profiles.iter().map(|p| p.name.clone());
-        let bare = RUNNERS[..4].iter().map(|r| (*r).to_owned());
-        named.chain(bare).filter(|n| !n.is_empty()).collect()
-    }
-
-    fn feeds(&mut self, ui: &mut Ui) {
-        let profiles = self.profile_names();
-        ui.label(bold("Feeds", 13.));
-        note(
-            ui,
-            "A feed is an agent that runs on a schedule and reports into a section. It reads text written by other people and may use its listed tools without asking, so turn on only feeds whose tools you accept it using on its own.",
-        );
-        ui.horizontal(|ui| {
-            let shown = self
-                .now
-                .feeds
-                .get(self.feed)
-                .map_or("No feeds", |f| f.name.as_str());
-            ComboBox::from_id_salt("feed")
-                .selected_text(shown)
-                .width(260.)
-                .show_ui(ui, |ui| {
-                    for (i, feed) in self.now.feeds.iter().enumerate() {
-                        let state = if feed.enabled { "on" } else { "off" };
-                        let name = format!("{}  ·  {}  ·  {state}", feed.name, feed.section);
-                        ui.selectable_value(&mut self.feed, i, name);
-                    }
-                });
-            if ui.button("New Feed").clicked() {
-                // The file's name only has to be free; the feed is known by the name typed below.
-                let taken = |n: &String| self.now.feeds.iter().any(|f| &f.file == n);
-                let file = (1..).map(|n| format!("feed-{n}")).find(|n| !taken(n));
-                self.now.feeds.push(Feed {
-                    file: file.unwrap_or_default(),
-                    section: FED[0].into(),
-                    name: "New feed".into(),
-                    every: 24,
-                    profile: "feed".into(),
-                    ..Feed::default()
-                });
-                self.feed = self.now.feeds.len() - 1;
-            }
-        });
-        let mut remove = false;
-        if let Some(feed) = self.now.feeds.get_mut(self.feed) {
-            ui.add_space(4.);
-            toggle(ui, &mut feed.enabled, "Run this feed");
-            Grid::new("feed")
-                .num_columns(2)
-                .spacing([12., 7.])
-                .show(ui, |ui| {
-                    ui.label("Name");
-                    ui.add(TextEdit::singleline(&mut feed.name).desired_width(260.));
-                    ui.end_row();
-                    ui.label("Reports into");
-                    ComboBox::from_id_salt("feed section")
-                        .selected_text(&feed.section)
-                        .show_ui(ui, |ui| {
-                            for section in FED {
-                                ui.selectable_value(&mut feed.section, section.into(), section);
-                            }
-                        });
-                    ui.end_row();
-                    ui.label("Runs every");
-                    ui.add(DragValue::new(&mut feed.every).range(1..=168).suffix(" h"));
-                    ui.end_row();
-                    ui.label("Profile");
-                    choice(
-                        ui,
-                        "feed profile",
-                        &mut feed.profile,
-                        &profiles,
-                        200.,
-                        "Profile or agent",
-                    );
-                    ui.end_row();
-                });
-            ui.label("What to look for");
-            ui.add(
-                TextEdit::multiline(&mut feed.prompt)
-                    .desired_rows(5)
-                    .desired_width(f32::INFINITY),
-            );
-            ui.label("Tools it may use without asking, one per line");
-            ui.add(
-                TextEdit::multiline(&mut feed.tools)
-                    .desired_rows(4)
-                    .desired_width(f32::INFINITY)
-                    .font(TextStyle::Monospace),
-            );
-            remove = ui
-                .button("Delete This Feed")
-                .on_hover_text("Removes the feed. Items it already reported stay.")
-                .clicked();
-        }
-        if remove {
-            self.now.feeds.remove(self.feed);
-            self.feed = self.feed.saturating_sub(1);
-        }
-    }
-
-    fn jobs(&mut self, ui: &mut Ui) {
-        let profiles = self.profile_names();
-        ui.label(bold("Job stages", 13.));
-        note(
-            ui,
-            "A job runs these stages in order, each as one agent run in the job's own worktree. The request is in .tm2/request.md there, and stages hand work to each other through files in .tm2/.",
-        );
-        let mut gone = None;
-        for (i, stage) in self.now.stages.iter_mut().enumerate() {
-            ui.add_space(6.);
-            ui.separator();
-            ui.horizontal(|ui| {
-                ui.label(bold(format!("{}.", i + 1), 13.));
-                ui.add(
-                    TextEdit::singleline(&mut stage.name)
-                        .desired_width(120.)
-                        .hint_text("Stage name"),
-                );
-                choice(
-                    ui,
-                    ("stage profile", i),
-                    &mut stage.profile,
-                    &profiles,
-                    160.,
-                    "Profile or agent",
-                );
-                ui.checkbox(&mut stage.gate, "Pause for me after it");
-                end(ui, |ui| {
-                    if ui.button("Remove").clicked() {
-                        gone = Some(i);
-                    }
-                });
-            });
-            ui.add(
-                TextEdit::multiline(&mut stage.prompt)
-                    .desired_rows(3)
-                    .desired_width(f32::INFINITY),
-            );
-        }
-        if let Some(i) = gone {
-            self.now.stages.remove(i);
-        }
-        ui.add_space(6.);
-        if ui.button("Add Stage").clicked() {
-            self.now.stages.push(Stage {
-                profile: "codex".into(),
-                ..Stage::default()
-            });
-        }
     }
 
     fn keys(&mut self, ui: &mut Ui, asks: &Sender<Ask>) {
@@ -1218,10 +885,10 @@ mod tests {
         now.auto_stamp = true;
         now.daily = 0.;
         now.slack_user = "U1".into();
-        now.features[2] = 20.;
+        now.features[1] = 20.;
         now.profiles[0].model = "m".into();
         now.profiles.push(Profile {
-            name: "feed".into(),
+            name: "brief".into(),
             runner: "claude".into(),
             model: String::new(),
         });
@@ -1241,31 +908,5 @@ mod tests {
         tm2_runners::check::<tm2_runners::Config>(&out).unwrap();
         now.api_url.clear();
         assert!(Values::read(&doc) == now);
-    }
-
-    #[test]
-    fn feeds_and_stages_survive_a_round_trip() {
-        let feed = Feed {
-            file: "f".into(),
-            section: "Security".into(),
-            name: "N".into(),
-            enabled: true,
-            every: 4,
-            profile: "feed".into(),
-            tools: "a\nb".into(),
-            prompt: "Line one.\nLine \"two\".".into(),
-        };
-        let text = feed.write();
-        tm2_runners::check::<tm2_runners::Feed>(&text).unwrap();
-        assert!(Feed::read("f".into(), &text.parse().unwrap()) == feed);
-        let stages = vec![Stage {
-            name: "spec".into(),
-            profile: "codex".into(),
-            gate: true,
-            prompt: "Do it.\nWell.".into(),
-        }];
-        let text = write_stages(&stages);
-        tm2_runners::check::<tm2_runners::Workflow>(&text).unwrap();
-        assert!(read_stages(&text.parse().unwrap()) == stages);
     }
 }
