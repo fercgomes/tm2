@@ -4,67 +4,84 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>tm2: things that matter to me</title>
-<meta name="description" content="A native desktop app for pull request reviews, coding agents and the work that needs your attention.">
+<meta name="description" content="A small native desktop app for pull request reviews and coding agents in terminals.">
 <style>
-  :root { --ink: #1f2227; --muted: #515862; --line: #d5d9de; --paper: #fff; --side: #f1f5fa; --blue: #336cb5; }
-  @media (prefers-color-scheme: dark) {
-    :root { --ink: #e8eaed; --muted: #a3abb5; --line: #353a41; --paper: #17191c; --side: #1f2227; --blue: #7fb0ee; }
-  }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.55 -apple-system, "Segoe UI", system-ui, sans-serif; }
-  main { max-width: 760px; margin: 0 auto; padding: 56px 24px 72px; }
-  h1 { font-size: 34px; line-height: 1.2; margin: 0 0 8px; }
-  h2 { font-size: 19px; margin: 44px 0 12px; }
-  p { margin: 0 0 14px; }
-  .lead { font-size: 19px; color: var(--muted); margin-bottom: 24px; }
-  a { color: var(--blue); }
-  a.button { display: inline-block; padding: 9px 16px; border: 1px solid var(--blue); border-radius: 6px; text-decoration: none; font-weight: 600; }
-  a.button:hover, a.button:focus-visible { background: var(--blue); color: var(--paper); }
-  dl { margin: 0; border-top: 1px solid var(--line); }
-  dl div { display: grid; grid-template-columns: 150px 1fr; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--line); }
-  dt { font-weight: 600; }
-  dd { margin: 0; color: var(--muted); }
-  ul { padding-left: 20px; margin: 0; }
+  html { min-height: 100%; }
+  body {
+    margin: 0; min-height: 100vh; color: #12324a;
+    font: 15px/1.55 "Segoe UI", "Lucida Grande", Tahoma, Verdana, sans-serif;
+    /* Sky over a green hill. */
+    background:
+      radial-gradient(ellipse 120% 60% at 50% 115%, #7cc84a 0 38%, #4ea12f 39%, transparent 40%),
+      radial-gradient(circle at 18% 22%, rgba(255,255,255,.7) 0 6%, transparent 7%),
+      radial-gradient(circle at 82% 14%, rgba(255,255,255,.55) 0 4%, transparent 5%),
+      linear-gradient(#2f8fd8 0%, #7cc4f2 45%, #d9f1ff 75%) fixed;
+  }
+  main { max-width: 620px; margin: 0 auto; padding: 56px 20px 120px; }
+  .glass {
+    position: relative; overflow: hidden; padding: 28px 30px;
+    border: 1px solid rgba(255,255,255,.85); border-radius: 18px;
+    background: linear-gradient(rgba(255,255,255,.88), rgba(236,248,255,.74));
+    box-shadow: 0 10px 30px rgba(10,60,110,.25), inset 0 1px 0 #fff;
+  }
+  /* The glossy shine across the top half. */
+  .glass::before {
+    content: ""; position: absolute; inset: 0 0 55% 0; pointer-events: none;
+    background: linear-gradient(rgba(255,255,255,.75), rgba(255,255,255,0));
+  }
+  .glass > * { position: relative; }
+  h1 {
+    margin: 0; font: 600 44px/1 "Segoe UI", "Lucida Grande", sans-serif; letter-spacing: -1px;
+    color: #0b5a9c; text-shadow: 0 1px 0 #fff, 0 2px 8px rgba(30,140,230,.35);
+  }
+  .lead { margin: 10px 0 22px; font-size: 17px; color: #2d5470; }
+  h2 { margin: 26px 0 8px; font-size: 15px; color: #0b5a9c; }
+  p { margin: 0 0 10px; }
+  ul { margin: 0; padding-left: 20px; }
   li { margin-bottom: 6px; }
-  pre { background: var(--side); border: 1px solid var(--line); border-radius: 6px; padding: 14px 16px; overflow-x: auto; font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace; }
-  code { font: 14px ui-monospace, Menlo, Consolas, monospace; }
-  footer { margin-top: 48px; color: var(--muted); font-size: 14px; }
-  @media (max-width: 560px) { dl div { grid-template-columns: 1fr; gap: 2px; } h1 { font-size: 28px; } }
+  b { color: #0b4f86; }
+  .aqua {
+    display: inline-block; padding: 8px 22px; border-radius: 999px; text-decoration: none;
+    color: #fff; font-weight: 600; text-shadow: 0 -1px 0 rgba(0,40,90,.45);
+    border: 1px solid #1d6fb8;
+    background: linear-gradient(#8fd3ff 0%, #3aa0ec 49%, #1e82d6 50%, #47b2f5 100%);
+    box-shadow: 0 2px 6px rgba(0,60,120,.35), inset 0 1px 0 rgba(255,255,255,.7);
+  }
+  .aqua:hover { filter: brightness(1.08); }
+  .aqua:focus-visible { outline: 3px solid #ffd54a; outline-offset: 2px; }
+  pre {
+    margin: 0; padding: 12px 14px; overflow-x: auto; border-radius: 10px;
+    border: 1px solid #b8dcf3; background: rgba(255,255,255,.8);
+    font: 13px/1.5 Consolas, Menlo, monospace;
+  }
+  footer { margin-top: 18px; text-align: center; font-size: 12px; color: #2d5470; }
+  footer a { color: #0b5a9c; }
+  @media (prefers-reduced-motion: no-preference) {
+    .aqua { transition: filter .15s; }
+  }
 </style>
 </head>
 <body>
 <main>
-  <h1>tm2</h1>
-  <p class="lead">Things that matter to me. One native desktop app for pull request reviews, coding agents and everything else waiting on you.</p>
-  <p><a class="button" href="https://github.com/fercgomes/tm2">View the source on GitHub</a></p>
+  <div class="glass">
+    <h1>tm2</h1>
+    <p class="lead">Things that matter to me. A small native app for your pull request reviews and your coding agents.</p>
+    <p><a class="aqua" href="https://github.com/fercgomes/tm2">Get it on GitHub</a></p>
 
-  <h2>What is in it</h2>
-  <dl>
-    <div><dt>Reviews</dt><dd>Your review queue, grouped by your team and everyone else. Agents triage and brief each pull request; you dismiss, review or stamp from the list.</dd></div>
-    <div><dt>Agents</dt><dd>Conversations with Claude, Codex and other coding agents in any folder, with a terminal beside them.</dd></div>
-    <div><dt>Jobs</dt><dd>Work agents carry out on their own in a git worktree, stage by stage, pausing for you where you choose.</dd></div>
-    <div><dt>Inbox</dt><dd>Your own pull requests and what each one is waiting on: CI, requested changes, open threads, the merge queue.</dd></div>
-    <div><dt>Feeds</dt><dd>Scheduled agents that report signals, ideas, security findings and support issues worth your time.</dd></div>
-    <div><dt>Usage and Log</dt><dd>Tokens and cost for every agent run, and a record of every decision an agent or the app made.</dd></div>
-  </dl>
+    <h2>What is in it</h2>
+    <ul>
+      <li><b>Reviews.</b> Your review queue, your team first. Agents brief each pull request; you dismiss, review or stamp.</li>
+      <li><b>Agents.</b> Claude, Codex or a shell in any folder, each in its own terminal that keeps running after you quit.</li>
+      <li><b>Usage and Log.</b> What every agent run cost, and everything an agent or the app decided.</li>
+    </ul>
 
-  <h2>How it is built</h2>
-  <ul>
-    <li>Rust and egui, for macOS and Linux. One binary is both the window and its background service.</li>
-    <li>A first frame in about 130 ms, no CPU use when idle, about 50 MB of memory for the window.</li>
-    <li>Work is assigned to profiles, so any agent can do any job.</li>
-    <li>Budgets stop spending; automatic approvals are logged and announced.</li>
-    <li>It reuses the sign-ins you already have (<code>gh</code>, each agent's own). Other keys stay in the system secret store.</li>
-  </ul>
-
-  <h2>Build and run</h2>
-  <pre>git clone https://github.com/fercgomes/tm2
-cd tm2
-cargo build --release
+    <h2>Build it</h2>
+    <pre>cargo build --release
 ./target/release/tm2</pre>
-  <p>It needs the GitHub CLI signed in, and the agents you want to use installed and signed in.</p>
-
-  <footer>The full design and the state of each part are in <a href="https://github.com/fercgomes/tm2/blob/main/docs/design.md">docs/design.md</a>.</footer>
+    <p style="margin-top:10px">Needs the GitHub CLI signed in, tmux, and the agents you use.</p>
+  </div>
+  <footer>Rust and egui, for macOS and Linux. <a href="https://github.com/fercgomes/tm2/blob/main/docs/design.md">How it is built</a></footer>
 </main>
 </body>
 </html>

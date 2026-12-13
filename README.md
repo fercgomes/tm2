@@ -6,10 +6,7 @@ Rust and egui, macOS and Linux, one binary that is both the window and its backg
 ## What it does
 
 - **Reviews**: your pull request review queue, grouped by your team and everyone else. Agents triage and brief each one; you dismiss, review or stamp from the list.
-- **Agents**: conversations with Claude, Codex and other coding agents in any folder, with an embedded terminal.
-- **Jobs**: work agents carry out on their own in a git worktree, stage by stage, pausing for you where you choose.
-- **Inbox**: your own pull requests and what each one is waiting on.
-- **Signals, Ideas, Security, Support**: scheduled agents that report what is worth your time.
+- **Agents**: Claude, Codex or a shell in any folder, each in its own terminal (kept in tmux, so it keeps running after you quit).
 - **Usage and Log**: every agent run's tokens and cost, and every decision an agent or the app made.
 
 ## Principles
@@ -28,6 +25,6 @@ cargo build --release
 ./target/release/tm2
 ```
 
-It needs the GitHub CLI signed in (`gh auth login`), and whichever agents you want to use installed and signed in.
+It needs the GitHub CLI signed in (`gh auth login`), tmux, and whichever agents you want to use installed and signed in.
 
 The design, the state of each part and what is not built yet are in [docs/design.md](docs/design.md).
